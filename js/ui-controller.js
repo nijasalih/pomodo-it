@@ -260,6 +260,7 @@
     var promptEyeStartedAtMs = null;
     var promptEyeIntervalId = null;
     var promptEyeDone = false;
+    var promptDemoOpen = false;
     var currentPage = parseHash(typeof window !== 'undefined' && window.location ? window.location.hash : '');
     var openSheet = null; // null | 'ambient' | 'wellness'
     var sheetTriggerEl = null;
@@ -539,12 +540,21 @@
       '      </div>',
       '      <span class="badge" data-prompt-badge hidden></span>',
       '    </div>',
+      '    <div class="exercise-demo-wrap prompt-demo-wrap" data-prompt-demo hidden>',
+      '      <div class="exercise-sprite-stage" aria-hidden="true">',
+      '        <div class="exercise-sprite-wrap">',
+      '          <img class="exercise-sprite-img" data-prompt-sprite alt="" loading="lazy" />',
+      '        </div>',
+      '      </div>',
+      '      <span class="exercise-demo-caption">Follow the 4-step loop</span>',
+      '    </div>',
       '    <div class="prompt-eye-timer" data-prompt-eye-wrap hidden>',
       '      <div class="gb-progress"><div class="gb-progress-fill" data-prompt-eye-fill style="width:0%"></div></div>',
       '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-eye-start>Start 20s</button>',
       '    </div>',
       '    <div class="prompt-actions">',
       '      <button type="button" class="btn btn-primary btn-sm" data-prompt-accept>Yes</button>',
+      '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-demo-toggle aria-expanded="false" hidden>Show guide</button>',
       '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-secondary hidden>More</button>',
       '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-next hidden>Next tip</button>',
       '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-snooze hidden>Snooze</button>',
@@ -705,6 +715,9 @@
       promptTitle: rootEl.querySelector('[data-prompt-title]'),
       promptBody: rootEl.querySelector('[data-prompt-body]'),
       promptBadge: rootEl.querySelector('[data-prompt-badge]'),
+      promptDemo: rootEl.querySelector('[data-prompt-demo]'),
+      promptSprite: rootEl.querySelector('[data-prompt-sprite]'),
+      promptDemoToggle: rootEl.querySelector('[data-prompt-demo-toggle]'),
       promptEyeWrap: rootEl.querySelector('[data-prompt-eye-wrap]'),
       promptEyeFill: rootEl.querySelector('[data-prompt-eye-fill]'),
       promptEyeStart: rootEl.querySelector('[data-prompt-eye-start]'),
@@ -1001,6 +1014,31 @@
       }, 250);
     }
 
+    function syncPromptDemo(prompt) {
+      var stretch = prompt && prompt.type === 'breakExercise' && prompt.stretch ? prompt.stretch : null;
+      var canShow = Boolean(stretch && stretch.sprite);
+      if (!canShow) promptDemoOpen = false;
+      if (el.promptDemoToggle) {
+        el.promptDemoToggle.hidden = !canShow;
+        el.promptDemoToggle.setAttribute('aria-expanded', promptDemoOpen && canShow ? 'true' : 'false');
+        el.promptDemoToggle.textContent = promptDemoOpen && canShow ? 'Hide guide' : 'Show guide';
+      }
+      if (el.promptDemo) {
+        el.promptDemo.hidden = !(promptDemoOpen && canShow);
+      }
+      if (el.promptSprite) {
+        if (promptDemoOpen && canShow) {
+          if (el.promptSprite.getAttribute('src') !== stretch.sprite) {
+            el.promptSprite.setAttribute('src', stretch.sprite);
+          }
+          el.promptSprite.setAttribute('alt', (stretch.title || 'Exercise') + ' step-by-step animation');
+        } else {
+          if (el.promptSprite.removeAttribute) el.promptSprite.removeAttribute('src');
+          el.promptSprite.setAttribute('alt', '');
+        }
+      }
+    }
+
     function renderPromptCard(prompt) {
       if (!el.promptCard) return;
       if (!prompt) {
@@ -1009,6 +1047,8 @@
           stopPromptEyeTimer();
           promptEyeDone = false;
         }
+        promptDemoOpen = false;
+        syncPromptDemo(null);
         el.promptCard.hidden = true;
         el.promptCard.setAttribute('data-prompt-type', '');
         return;
@@ -1019,6 +1059,7 @@
       if (isNew) {
         stopPromptEyeTimer();
         promptEyeDone = false;
+        promptDemoOpen = false;
       }
 
       el.promptCard.hidden = false;
@@ -1050,6 +1091,7 @@
         el.promptEyeWrap.hidden = !prompt.hasMiniTimer;
         if (prompt.hasMiniTimer && isNew) renderPromptEyeTimer(Date.now());
       }
+      syncPromptDemo(prompt);
 
       if (el.promptAccept) el.promptAccept.textContent = prompt.ctaAccept || 'Done';
       if (el.promptSecondary) {
@@ -2944,6 +2986,13 @@
     }
 
     if (el.promptAccept) el.promptAccept.addEventListener('click', function () { handlePromptAction('accept'); });
+    if (el.promptDemoToggle) {
+      el.promptDemoToggle.addEventListener('click', function () {
+        if (!promptState || !promptState.activePrompt) return;
+        promptDemoOpen = !promptDemoOpen;
+        syncPromptDemo(promptState.activePrompt);
+      });
+    }
     if (el.promptSecondary) el.promptSecondary.addEventListener('click', function () { handlePromptAction('secondary'); });
     if (el.promptNext) el.promptNext.addEventListener('click', function () { handlePromptAction('next'); });
     if (el.promptSnooze) el.promptSnooze.addEventListener('click', function () { handlePromptAction('snooze'); });

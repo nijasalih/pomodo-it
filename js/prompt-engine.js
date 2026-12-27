@@ -20,21 +20,29 @@
 
   var DEFAULT_STRETCHES = [
     {
+      id: 'neck-roll',
+      sprite: './icons/exercises/neck-roll.jpg',
       title: 'Neck Roll',
       instruction: 'Drop your chin gently toward your chest and roll ear-to-ear slowly.',
       duration: '30s'
     },
     {
+      id: 'shoulder-shrugs',
+      sprite: './icons/exercises/shoulder-shrugs.jpg',
       title: 'Shoulder Shrugs',
       instruction: 'Lift both shoulders to your ears, hold briefly, then drop and exhale.',
       duration: '20s'
     },
     {
+      id: 'wrist-stretch',
+      sprite: './icons/exercises/wrist-stretch.jpg',
       title: 'Wrist Extensor Stretch',
       instruction: 'Extend one arm straight with palm up and gently pull fingers back.',
       duration: '30s'
     },
     {
+      id: 'spinal-twist',
+      sprite: './icons/exercises/spinal-twist.jpg',
       title: 'Seated Spinal Twist',
       instruction: 'Sit tall, place one hand on the opposite knee, and rotate slowly.',
       duration: '30s'

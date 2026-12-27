@@ -11,41 +11,57 @@
 
   var STRETCH_PROMPTS = [
     {
+      id: 'neck-roll',
+      sprite: './icons/exercises/neck-roll.jpg',
       title: 'Neck Roll',
       instruction: 'Drop your chin gently toward your chest and roll ear-to-ear slowly.',
       duration: '30s'
     },
     {
+      id: 'shoulder-shrugs',
+      sprite: './icons/exercises/shoulder-shrugs.jpg',
       title: 'Shoulder Shrugs',
       instruction: 'Lift both shoulders to your ears, hold briefly, then drop and exhale.',
       duration: '20s'
     },
     {
+      id: 'wrist-stretch',
+      sprite: './icons/exercises/wrist-stretch.jpg',
       title: 'Wrist Extensor Stretch',
       instruction: 'Extend one arm straight with palm up and gently pull fingers back.',
       duration: '30s'
     },
     {
+      id: 'spinal-twist',
+      sprite: './icons/exercises/spinal-twist.jpg',
       title: 'Seated Spinal Twist',
       instruction: 'Sit tall, place one hand on the opposite knee, and rotate slowly.',
       duration: '30s'
     },
     {
+      id: 'chest-opener',
+      sprite: './icons/exercises/chest-opener.jpg',
       title: 'Chest Opener',
       instruction: 'Clasp hands behind your back, draw shoulder blades together, and breathe.',
       duration: '25s'
     },
     {
+      id: 'posture-reset',
+      sprite: './icons/exercises/posture-reset.jpg',
       title: 'Posture Reset',
       instruction: 'Plant feet flat, relax your jaw, and align your ears over your shoulders.',
       duration: '15s'
     },
     {
+      id: 'calf-stretch',
+      sprite: './icons/exercises/calf-stretch.jpg',
       title: 'Standing Calf Stretch',
       instruction: 'Step one foot back, press the heel down, and switch sides halfway.',
       duration: '40s'
     },
     {
+      id: 'upper-back-reach',
+      sprite: './icons/exercises/upper-back-reach.jpg',
       title: 'Upper Back Reach',
       instruction: 'Interlace fingers in front, round your upper back, and press palms forward.',
       duration: '20s'
@@ -205,6 +221,7 @@
     var breathIntervalId = null;
     var lastBreathStepKey = '';
     var breathCycleLogged = false;
+    var stretchDemoOpen = false;
 
     containerEl.innerHTML = [
       '<section class="card gb-panel" data-break-active="false" aria-label="Guided break recovery">',
@@ -234,7 +251,16 @@
       '      </div>',
       '      <div class="gb-stretch-title" data-stretch-title></div>',
       '      <p class="gb-cue" data-stretch-instruction></p>',
+      '      <div class="exercise-demo-wrap" data-stretch-demo hidden>',
+      '        <div class="exercise-sprite-stage" aria-hidden="true">',
+      '          <div class="exercise-sprite-wrap">',
+      '            <img class="exercise-sprite-img" data-stretch-sprite alt="" loading="lazy" />',
+      '          </div>',
+      '        </div>',
+      '        <span class="exercise-demo-caption">Follow the 4-step loop</span>',
+      '      </div>',
       '      <div class="gb-actions">',
+      '        <button type="button" class="btn btn-secondary" data-stretch-demo-toggle aria-expanded="false">Show guide</button>',
       '        <button type="button" class="btn btn-secondary" data-stretch-next>Next</button>',
       '        <button type="button" class="btn btn-ghost" data-stretch-shuffle>Shuffle</button>',
       '      </div>',
@@ -293,6 +319,9 @@
     var stretchDurationEl = containerEl.querySelector('[data-stretch-duration]');
     var stretchTitleEl = containerEl.querySelector('[data-stretch-title]');
     var stretchInstructionEl = containerEl.querySelector('[data-stretch-instruction]');
+    var stretchDemoWrapEl = containerEl.querySelector('[data-stretch-demo]');
+    var stretchSpriteEl = containerEl.querySelector('[data-stretch-sprite]');
+    var stretchDemoToggleBtn = containerEl.querySelector('[data-stretch-demo-toggle]');
     var stretchNextBtn = containerEl.querySelector('[data-stretch-next]');
     var stretchShuffleBtn = containerEl.querySelector('[data-stretch-shuffle]');
 
@@ -398,12 +427,43 @@
       renderEyeTimer(Date.now());
     }
 
+    function syncStretchDemo() {
+      var prompt = STRETCH_PROMPTS[promptIndex % STRETCH_PROMPTS.length];
+      var canShow = Boolean(prompt && prompt.sprite);
+      if (stretchDemoToggleBtn) {
+        stretchDemoToggleBtn.hidden = !canShow;
+        stretchDemoToggleBtn.setAttribute('aria-expanded', stretchDemoOpen && canShow ? 'true' : 'false');
+        stretchDemoToggleBtn.textContent = stretchDemoOpen && canShow ? 'Hide guide' : 'Show guide';
+      }
+      if (stretchDemoWrapEl) {
+        stretchDemoWrapEl.hidden = !(stretchDemoOpen && canShow);
+      }
+      if (stretchSpriteEl) {
+        if (stretchDemoOpen && canShow) {
+          if (stretchSpriteEl.getAttribute('src') !== prompt.sprite) {
+            stretchSpriteEl.setAttribute('src', prompt.sprite);
+          }
+          stretchSpriteEl.setAttribute('alt', prompt.title + ' step-by-step animation');
+        } else {
+          if (stretchSpriteEl.removeAttribute) stretchSpriteEl.removeAttribute('src');
+          stretchSpriteEl.setAttribute('alt', '');
+        }
+      }
+    }
+
     function renderStretchPrompt() {
       var prompt = STRETCH_PROMPTS[promptIndex % STRETCH_PROMPTS.length];
       if (!prompt) return;
       if (stretchTitleEl) stretchTitleEl.textContent = prompt.title;
       if (stretchInstructionEl) stretchInstructionEl.textContent = prompt.instruction;
       if (stretchDurationEl) stretchDurationEl.textContent = prompt.duration;
+      syncStretchDemo();
+    }
+
+    function toggleStretchDemo() {
+      if (destroyed) return;
+      stretchDemoOpen = !stretchDemoOpen;
+      syncStretchDemo();
     }
 
     function nextStretchPrompt() {
@@ -594,6 +654,7 @@
 
     function onEyeStartClick() { startEyeTimer(); }
     function onEyeResetClick() { resetEyeTimer(); }
+    function onStretchDemoToggleClick() { toggleStretchDemo(); }
     function onStretchNextClick() { nextStretchPrompt(); }
     function onStretchShuffleClick() { shuffleStretchPrompt(); }
     function onHydrationDecClick() { adjustHydration(-1); }
@@ -602,6 +663,7 @@
 
     if (eyeStartBtn) eyeStartBtn.addEventListener('click', onEyeStartClick);
     if (eyeResetBtn) eyeResetBtn.addEventListener('click', onEyeResetClick);
+    if (stretchDemoToggleBtn) stretchDemoToggleBtn.addEventListener('click', onStretchDemoToggleClick);
     if (stretchNextBtn) stretchNextBtn.addEventListener('click', onStretchNextClick);
     if (stretchShuffleBtn) stretchShuffleBtn.addEventListener('click', onStretchShuffleClick);
     if (hydrationDecBtn) hydrationDecBtn.addEventListener('click', onHydrationDecClick);
@@ -613,11 +675,17 @@
 
     function setBreakActive(isBreak, breakIndex) {
       if (destroyed) return;
+      var wasActive = isBreakActive;
       var nextActive = Boolean(isBreak);
       isBreakActive = nextActive;
       panelEl.setAttribute('data-break-active', isBreakActive ? 'true' : 'false');
       if (statusBadgeEl) {
         statusBadgeEl.textContent = isBreakActive ? 'Break active' : 'Available anytime';
+      }
+
+      if (wasActive && !isBreakActive && stretchDemoOpen) {
+        stretchDemoOpen = false;
+        syncStretchDemo();
       }
 
       if (isBreakActive && typeof breakIndex === 'number' && isFinite(breakIndex)) {
@@ -639,6 +707,7 @@
 
       if (eyeStartBtn) eyeStartBtn.removeEventListener('click', onEyeStartClick);
       if (eyeResetBtn) eyeResetBtn.removeEventListener('click', onEyeResetClick);
+      if (stretchDemoToggleBtn) stretchDemoToggleBtn.removeEventListener('click', onStretchDemoToggleClick);
       if (stretchNextBtn) stretchNextBtn.removeEventListener('click', onStretchNextClick);
       if (stretchShuffleBtn) stretchShuffleBtn.removeEventListener('click', onStretchShuffleClick);
       if (hydrationDecBtn) hydrationDecBtn.removeEventListener('click', onHydrationDecClick);

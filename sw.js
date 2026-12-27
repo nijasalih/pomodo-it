@@ -3,7 +3,7 @@
  */
 'use strict';
 
-var CACHE_NAME = 'pomodo-it-cache-v9';
+var CACHE_NAME = 'pomodo-it-cache-v10';
 var APP_SHELL = [
   './',
   './index.html',
@@ -20,7 +20,15 @@ var APP_SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  './icons/exercises/neck-roll.jpg',
+  './icons/exercises/shoulder-shrugs.jpg',
+  './icons/exercises/wrist-stretch.jpg',
+  './icons/exercises/spinal-twist.jpg',
+  './icons/exercises/chest-opener.jpg',
+  './icons/exercises/posture-reset.jpg',
+  './icons/exercises/calf-stretch.jpg',
+  './icons/exercises/upper-back-reach.jpg'
 ];
 
 var ALLOWED_ACTIONS = {
