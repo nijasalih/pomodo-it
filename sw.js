@@ -3,7 +3,7 @@
  */
 'use strict';
 
-var CACHE_NAME = 'pomodo-it-cache-v10';
+var CACHE_NAME = 'pomodo-it-cache-v11';
 var APP_SHELL = [
   './',
   './index.html',

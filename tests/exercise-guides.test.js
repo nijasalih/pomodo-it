@@ -53,13 +53,36 @@
     });
   });
 
+  test('PromptEngine.buildPrompt preserves stretch id and sprite for breakExercise notifications', function () {
+    var Prompt = isNode ? require('../js/prompt-engine.js') : root.PomodoIt.PromptEngine;
+    var Guided = isNode ? require('../js/guided-break.js') : root.PomodoIt.GuidedBreak;
+
+    var defaultPrompt = Prompt.buildPrompt('breakExercise', { phase: 'shortBreak', breakIndex: 0, nowMs: 1000 });
+    assert(defaultPrompt && defaultPrompt.stretch, 'builds breakExercise prompt');
+    assert(typeof defaultPrompt.stretch.id === 'string' && defaultPrompt.stretch.id.length > 0, 'preserves default stretch id');
+    assertEq(defaultPrompt.stretch.sprite, './icons/exercises/' + defaultPrompt.stretch.id + '.jpg', 'preserves default stretch sprite');
+
+    for (var i = 0; i < Guided.STRETCH_PROMPTS.length; i++) {
+      var expected = Guided.STRETCH_PROMPTS[i];
+      var p = Prompt.buildPrompt('breakExercise', {
+        phase: i % 2 === 0 ? 'shortBreak' : 'longBreak',
+        breakIndex: i,
+        stretches: Guided.STRETCH_PROMPTS,
+        nowMs: 2000 + i
+      });
+      assertEq(p.stretch.id, expected.id, 'preserves stretch id at index ' + i);
+      assertEq(p.stretch.sprite, expected.sprite, 'preserves stretch sprite at index ' + i);
+    }
+  });
+
   if (isNode) {
-    test('all 8 exercise sprite JPG files exist and sw.js caches them past v9', function () {
+    test('all 8 exercise sprite JPG files exist and sw.js caches them past v10', function () {
       var fs = require('fs');
       var path = require('path');
       var sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
       assert(sw.indexOf('pomodo-it-cache-v9') === -1, 'cache version must be bumped past v9');
+      assert(sw.indexOf('pomodo-it-cache-v10') === -1, 'cache version must be bumped past v10');
       EXPECTED_IDS.forEach(function (id) {
         var rel = './icons/exercises/' + id + '.jpg';
         var full = path.join(__dirname, '..', 'icons', 'exercises', id + '.jpg');
@@ -101,6 +124,10 @@
       var stripped = css.replace(/(?::root,\s*)?\[data-palette="[^"]+"\]\s*\{[^}]+\}/g, '');
       var hc = stripped.match(/(#[0-9a-f]{3,8}|rgba?\([^)]+\))/gi) || [];
       assertEq(hc.length, 0, 'hardcoded colors outside palettes: ' + hc.join(', '));
+
+      // Expanded break notification utilizes full prompt space cleanly
+      assert(css.indexOf('.prompt-toast[data-demo-open="true"]') !== -1, 'defines expanded break notification styles');
+      assert(css.indexOf('@keyframes prompt-demo-enter') !== -1, 'defines smooth GPU reveal animation for guide');
     });
   }
 
@@ -189,16 +216,19 @@
         unmount = UI.mount(mountEl);
         mountEl.querySelector('[data-preview-break]').click();
 
+        var promptCard = mountEl.querySelector('[data-prompt-card]');
         var demoWrap = mountEl.querySelector('[data-prompt-demo]');
         var demoToggle = mountEl.querySelector('[data-prompt-demo-toggle]');
         var sprite = mountEl.querySelector('[data-prompt-sprite]');
 
         assertEq(demoToggle.hidden, false, 'Show guide button visible on breakExercise popup');
         assertEq(demoWrap.hidden, true, 'sprite animation hidden by default on popup');
+        assertEq(promptCard.getAttribute('data-demo-open'), 'false', 'prompt card collapsed by default');
         assertEq(sprite.getAttribute('src') || '', '', 'sprite not loaded until requested');
 
         demoToggle.click();
         assertEq(demoWrap.hidden, false, 'sprite shown after tapping Show guide');
+        assertEq(promptCard.getAttribute('data-demo-open'), 'true', 'prompt card expands when guide opens');
         assertEq(demoToggle.getAttribute('aria-expanded'), 'true', 'aria-expanded true');
         var firstSrc = sprite.getAttribute('src');
         assert(firstSrc && firstSrc.indexOf('./icons/exercises/') === 0, 'loads valid exercise sprite');
@@ -208,6 +238,7 @@
 
         mountEl.querySelector('[data-prompt-skip]').click();
         assertEq(demoWrap.hidden, true, 'resets hidden after closing popup');
+        assertEq(promptCard.getAttribute('data-demo-open'), 'false', 'prompt card collapses after closing popup');
       } finally {
         if (typeof unmount === 'function') unmount();
         if (mountEl.parentNode) mountEl.parentNode.removeChild(mountEl);

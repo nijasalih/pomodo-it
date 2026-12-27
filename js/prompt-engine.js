@@ -173,6 +173,8 @@
     var item = list[norm];
     return {
       index: norm,
+      id: typeof item.id === 'string' ? item.id : '',
+      sprite: typeof item.sprite === 'string' ? item.sprite : '',
       title: item.title,
       instruction: item.instruction,
       duration: item.duration

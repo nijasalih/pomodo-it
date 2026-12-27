@@ -546,7 +546,7 @@
       '          <img class="exercise-sprite-img" data-prompt-sprite alt="" loading="lazy" />',
       '        </div>',
       '      </div>',
-      '      <span class="exercise-demo-caption">Follow the 4-step loop</span>',
+      '      <span class="exercise-demo-caption" data-prompt-demo-caption>Follow the 4-step loop</span>',
       '    </div>',
       '    <div class="prompt-eye-timer" data-prompt-eye-wrap hidden>',
       '      <div class="gb-progress"><div class="gb-progress-fill" data-prompt-eye-fill style="width:0%"></div></div>',
@@ -717,6 +717,7 @@
       promptBadge: rootEl.querySelector('[data-prompt-badge]'),
       promptDemo: rootEl.querySelector('[data-prompt-demo]'),
       promptSprite: rootEl.querySelector('[data-prompt-sprite]'),
+      promptDemoCaption: rootEl.querySelector('[data-prompt-demo-caption]'),
       promptDemoToggle: rootEl.querySelector('[data-prompt-demo-toggle]'),
       promptEyeWrap: rootEl.querySelector('[data-prompt-eye-wrap]'),
       promptEyeFill: rootEl.querySelector('[data-prompt-eye-fill]'),
@@ -1017,17 +1018,29 @@
     function syncPromptDemo(prompt) {
       var stretch = prompt && prompt.type === 'breakExercise' && prompt.stretch ? prompt.stretch : null;
       var canShow = Boolean(stretch && stretch.sprite);
+      var isOpen = Boolean(promptDemoOpen && canShow);
       if (!canShow) promptDemoOpen = false;
+      if (el.promptCard && el.promptCard.setAttribute) {
+        el.promptCard.setAttribute('data-demo-open', isOpen ? 'true' : 'false');
+      }
       if (el.promptDemoToggle) {
         el.promptDemoToggle.hidden = !canShow;
-        el.promptDemoToggle.setAttribute('aria-expanded', promptDemoOpen && canShow ? 'true' : 'false');
-        el.promptDemoToggle.textContent = promptDemoOpen && canShow ? 'Hide guide' : 'Show guide';
+        el.promptDemoToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        el.promptDemoToggle.textContent = isOpen ? 'Hide guide' : 'Show guide';
       }
       if (el.promptDemo) {
-        el.promptDemo.hidden = !(promptDemoOpen && canShow);
+        el.promptDemo.hidden = !isOpen;
+      }
+      if (el.promptDemoCaption) {
+        if (isOpen && stretch) {
+          var meta = stretch.title ? stretch.title + (stretch.duration ? ' · ' + stretch.duration : '') + ' — ' : '';
+          el.promptDemoCaption.textContent = meta + 'Follow the 4-step loop';
+        } else {
+          el.promptDemoCaption.textContent = 'Follow the 4-step loop';
+        }
       }
       if (el.promptSprite) {
-        if (promptDemoOpen && canShow) {
+        if (isOpen) {
           if (el.promptSprite.getAttribute('src') !== stretch.sprite) {
             el.promptSprite.setAttribute('src', stretch.sprite);
           }
