@@ -12,6 +12,62 @@
   var FOCUS_BAR_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
   var SCROLL_MINIMIZE_Y = 120;
   var SCROLL_EXPAND_Y = 56;
+  var DOCK_EDGE_MARGIN = 16;
+  var DOCK_MOBILE_BOTTOM_INSET = 76;
+  var DOCK_DESKTOP_BOTTOM_INSET = 96;
+  var DOCK_DRAG_THRESHOLD_PX = 8;
+  var DOCK_SNAP_MS = 300;
+  var DOCK_SWING_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+  function clampNum(val, min, max) {
+    if (val < min) return min;
+    if (val > max) return max;
+    return val;
+  }
+
+  function computeEdgeSnap(opts) {
+    var o = opts && typeof opts === 'object' ? opts : {};
+    var vw = Math.max(0, Number(o.viewportW) || 0);
+    var vh = Math.max(0, Number(o.viewportH) || 0);
+    var pw = Math.max(0, Number(o.panelW) || 0);
+    var ph = Math.max(0, Number(o.panelH) || 0);
+    var margin = typeof o.margin === 'number' && isFinite(o.margin) ? Math.max(0, o.margin) : DOCK_EDGE_MARGIN;
+    var bottomInset = typeof o.bottomInset === 'number' && isFinite(o.bottomInset) ? Math.max(margin, o.bottomInset) : margin;
+
+    var minX = margin;
+    var maxX = Math.max(minX, vw - pw - margin);
+    var minY = margin;
+    var maxY = Math.max(minY, vh - ph - bottomInset);
+
+    var x = typeof o.x === 'number' && isFinite(o.x) ? o.x : maxX;
+    var y = typeof o.y === 'number' && isFinite(o.y) ? o.y : maxY;
+    var vx = typeof o.vx === 'number' && isFinite(o.vx) ? clampNum(o.vx, -1.2, 1.2) : 0;
+    var vy = typeof o.vy === 'number' && isFinite(o.vy) ? clampNum(o.vy, -1.2, 1.2) : 0;
+
+    // Project lightly along swing velocity so interactive flicks carry across edges
+    var projX = clampNum(x + vx * 120, minX, maxX);
+    var projY = clampNum(y + vy * 120, minY, maxY);
+
+    var dLeft = Math.abs(projX - minX);
+    var dRight = Math.abs(maxX - projX);
+    var dTop = Math.abs(projY - minY);
+    var dBottom = Math.abs(maxY - projY);
+
+    var edge = 'right';
+    var minDist = dRight;
+    if (dLeft < minDist) { minDist = dLeft; edge = 'left'; }
+    if (dTop < minDist) { minDist = dTop; edge = 'top'; }
+    if (dBottom < minDist) { minDist = dBottom; edge = 'bottom'; }
+
+    var snapX = projX;
+    var snapY = projY;
+    if (edge === 'left') snapX = minX;
+    else if (edge === 'right') snapX = maxX;
+    else if (edge === 'top') snapY = minY;
+    else snapY = maxY;
+
+    return { edge: edge, x: Math.round(snapX), y: Math.round(snapY) };
+  }
 
   var PHASE_META = {
     focus: { label: 'Focus', doneLabel: 'Focus Done', startLabel: 'Start Focus' },
@@ -233,6 +289,32 @@
     var heroResizeObserver = null;
     var cachedHeroHeight = 0;
     var barMinimized = false;
+    var dockOffsetX = 0;
+    var dockOffsetY = 0;
+    var dockEdge = null;
+    var dockDragging = false;
+    var dockPointerDown = false;
+    var dockPointerId = null;
+    var dockStartX = 0;
+    var dockStartY = 0;
+    var dockStartOffsetX = 0;
+    var dockStartOffsetY = 0;
+    var dockBaseLeft = 0;
+    var dockBaseTop = 0;
+    var dockPanelW = 0;
+    var dockPanelH = 0;
+    var dockLastX = 0;
+    var dockLastY = 0;
+    var dockLastTime = 0;
+    var dockVx = 0;
+    var dockVy = 0;
+    var dockPendingX = 0;
+    var dockPendingY = 0;
+    var dockRafId = null;
+    var dockSnapTimer = null;
+    var activeDockAnim = null;
+    var suppressNextRingClick = false;
+    var suppressClickTimer = null;
 
     var fileNoticeHtml = Audio.isFileProtocol()
       ? [
@@ -682,8 +764,28 @@
         persist();
         lastStatsKey = '';
         renderStats(Engine.formatDayKey(now));
+      },
+      onEyeStart: function () {
+        Audio.unlock();
+      },
+      onEyeComplete: function () {
+        triggerEyeRestFeedback();
       }
     });
+
+    function triggerEyeRestFeedback() {
+      if (typeof Audio.notifyCue === 'function') {
+        Audio.notifyCue({
+          toneId: data.settings.chimeTone || 'chime',
+          volume: data.settings.alarmVolume,
+          fadeIn: false,
+          vibrate: data.settings.vibrate
+        });
+      } else if (typeof Audio.previewTone === 'function') {
+        Audio.previewTone(data.settings.chimeTone || 'chime', data.settings.alarmVolume, false);
+      }
+      announce('20-20-20 eye rest complete.');
+    }
 
     function appendHydrationLog(response, source, cupsAfter, nowMs) {
       if (!Array.isArray(data.hydrationLogs)) data.hydrationLogs = [];
@@ -807,6 +909,7 @@
         if (el.focusBarSlot && el.focusBarSlot.style) {
           el.focusBarSlot.style.minHeight = '';
         }
+        resetDockPosition();
         setFocusBarMode(false, false);
         if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
           try { window.scrollTo(0, 0); } catch (_err) {}
@@ -871,11 +974,12 @@
       var elapsed = Math.max(0, Guided.EYE_REST_SEC - eyeState.remainingSec);
       el.promptEyeFill.style.width = Math.min(100, (elapsed / Guided.EYE_REST_SEC) * 100).toFixed(1) + '%';
       if (eyeState.done) {
+        var justCompleted = !promptEyeDone;
         promptEyeDone = true;
         stopPromptEyeTimer();
         el.promptEyeStart.textContent = 'Eyes rested';
         el.promptEyeStart.disabled = true;
-        announce('20-20-20 eye rest complete.');
+        if (justCompleted) triggerEyeRestFeedback();
       } else {
         el.promptEyeStart.textContent = eyeState.remainingSec + 's left';
         el.promptEyeStart.disabled = true;
@@ -883,6 +987,7 @@
     }
 
     function startPromptEyeTimer() {
+      Audio.unlock();
       stopPromptEyeTimer();
       promptEyeDone = false;
       promptEyeStartedAtMs = Guided.createEyeTimer(Date.now());
@@ -1362,6 +1467,339 @@
       if (!el.shell || !el.shell.style || !el.shell.style.setProperty) return;
       el.shell.style.setProperty('--panel-offset', '16px');
       if (!barMinimized) measureHeroHeight();
+      else clampDockPositionOnResize();
+    }
+
+    function cancelDockRaf() {
+      if (dockRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(dockRafId);
+      }
+      dockRafId = null;
+    }
+
+    function clearDockSnapTimer() {
+      if (dockSnapTimer !== null) {
+        window.clearTimeout(dockSnapTimer);
+        dockSnapTimer = null;
+      }
+    }
+
+    function clearSuppressClickTimer() {
+      if (suppressClickTimer !== null) {
+        window.clearTimeout(suppressClickTimer);
+        suppressClickTimer = null;
+      }
+    }
+
+    function cancelActiveDockAnim() {
+      var prev = activeDockAnim;
+      activeDockAnim = null;
+      if (prev && typeof prev.cancel === 'function') {
+        try { prev.cancel(); } catch (_err) {}
+      }
+    }
+
+    function getDockBottomInset() {
+      return isDesktopDockViewport() ? DOCK_DESKTOP_BOTTOM_INSET : DOCK_MOBILE_BOTTOM_INSET;
+    }
+
+    function getViewportSize() {
+      var vw = 0;
+      var vh = 0;
+      if (typeof window !== 'undefined') {
+        if (typeof window.innerWidth === 'number') vw = window.innerWidth;
+        if (typeof window.innerHeight === 'number') vh = window.innerHeight;
+      }
+      if (!vw && typeof document !== 'undefined' && document.documentElement) {
+        vw = document.documentElement.clientWidth || 0;
+      }
+      if (!vh && typeof document !== 'undefined' && document.documentElement) {
+        vh = document.documentElement.clientHeight || 0;
+      }
+      return { width: vw, height: vh };
+    }
+
+    function applyDockRestingTransform() {
+      if (!el.topPanel || !el.topPanel.style) return;
+      el.topPanel.style.transition = '';
+      if (dockOffsetX === 0 && dockOffsetY === 0) {
+        el.topPanel.style.transform = '';
+      } else {
+        el.topPanel.style.transform = 'translate3d(' + dockOffsetX + 'px, ' + dockOffsetY + 'px, 0)';
+      }
+    }
+
+    function resetDockPosition() {
+      cancelDockRaf();
+      clearDockSnapTimer();
+      clearSuppressClickTimer();
+      cancelActiveDockAnim();
+      dockDragging = false;
+      dockPointerDown = false;
+      dockPointerId = null;
+      suppressNextRingClick = false;
+      dockOffsetX = 0;
+      dockOffsetY = 0;
+      dockEdge = null;
+      dockVx = 0;
+      dockVy = 0;
+      if (el.shell && el.shell.removeAttribute) {
+        el.shell.removeAttribute('data-dock-dragging');
+        el.shell.removeAttribute('data-dock-edge');
+      }
+      if (el.topPanel && el.topPanel.style) {
+        el.topPanel.style.transform = '';
+        el.topPanel.style.transition = '';
+      }
+    }
+
+    function clampDockPositionOnResize() {
+      if (!barMinimized || !el.topPanel || typeof el.topPanel.getBoundingClientRect !== 'function') return;
+      if (dockOffsetX === 0 && dockOffsetY === 0 && !dockEdge) return;
+      var vp = getViewportSize();
+      if (!vp.width || !vp.height) return;
+      var rect = el.topPanel.getBoundingClientRect();
+      if (!rect || !rect.width || !rect.height) return;
+      var baseLeft = rect.left - dockOffsetX;
+      var baseTop = rect.top - dockOffsetY;
+      var snap = computeEdgeSnap({
+        x: rect.left,
+        y: rect.top,
+        vx: 0,
+        vy: 0,
+        viewportW: vp.width,
+        viewportH: vp.height,
+        panelW: rect.width,
+        panelH: rect.height,
+        margin: DOCK_EDGE_MARGIN,
+        bottomInset: getDockBottomInset()
+      });
+      dockOffsetX = Math.round(snap.x - baseLeft);
+      dockOffsetY = Math.round(snap.y - baseTop);
+      dockEdge = snap.edge;
+      if (el.shell && el.shell.setAttribute) {
+        el.shell.setAttribute('data-dock-edge', snap.edge);
+      }
+      applyDockRestingTransform();
+    }
+
+    function isInteractiveDockControl(target) {
+      var node = target;
+      while (node && node !== el.topPanel) {
+        if (node.classList && node.classList.contains('btn')) return true;
+        if (node.tagName === 'BUTTON' && node.closest && node.closest('.controls')) return true;
+        node = node.parentNode;
+      }
+      return false;
+    }
+
+    function flushDockDragFrame() {
+      dockRafId = null;
+      if (!dockDragging || !el.topPanel || !el.topPanel.style) return;
+      var tilt = prefersReducedMotion() ? 0 : clampNum(dockVx * 8, -7, 7);
+      var scale = prefersReducedMotion() ? 1 : 1.03;
+      if (tilt === 0 && scale === 1) {
+        el.topPanel.style.transform = 'translate3d(' + dockPendingX.toFixed(1) + 'px, ' + dockPendingY.toFixed(1) + 'px, 0)';
+      } else {
+        el.topPanel.style.transform = 'translate3d(' + dockPendingX.toFixed(1) + 'px, ' + dockPendingY.toFixed(1) + 'px, 0) rotate(' + tilt.toFixed(2) + 'deg) scale(' + scale + ')';
+      }
+    }
+
+    function onDockPointerDown(ev) {
+      if (!barMinimized || !el.topPanel) return;
+      if (ev && ev.button !== undefined && ev.button !== 0) return;
+      if (ev && ev.target && isInteractiveDockControl(ev.target)) return;
+      if (typeof ev.clientX !== 'number' || typeof ev.clientY !== 'number') return;
+
+      var rect = typeof el.topPanel.getBoundingClientRect === 'function' ? el.topPanel.getBoundingClientRect() : null;
+      if (!rect || !rect.width || !rect.height) return;
+
+      dockPointerDown = true;
+      dockDragging = false;
+      dockPointerId = ev.pointerId !== undefined ? ev.pointerId : null;
+      dockStartX = ev.clientX;
+      dockStartY = ev.clientY;
+      dockStartOffsetX = dockOffsetX;
+      dockStartOffsetY = dockOffsetY;
+      dockBaseLeft = rect.left - dockOffsetX;
+      dockBaseTop = rect.top - dockOffsetY;
+      dockPanelW = rect.width;
+      dockPanelH = rect.height;
+      dockLastX = ev.clientX;
+      dockLastY = ev.clientY;
+      dockLastTime = typeof ev.timeStamp === 'number' && ev.timeStamp > 0 ? ev.timeStamp : Date.now();
+      dockVx = 0;
+      dockVy = 0;
+      dockPendingX = dockOffsetX;
+      dockPendingY = dockOffsetY;
+    }
+
+    function onDockPointerMove(ev) {
+      if (!dockPointerDown || !barMinimized || !el.topPanel) return;
+      if (dockPointerId !== null && ev.pointerId !== undefined && ev.pointerId !== dockPointerId) return;
+      if (typeof ev.clientX !== 'number' || typeof ev.clientY !== 'number') return;
+
+      var dx = ev.clientX - dockStartX;
+      var dy = ev.clientY - dockStartY;
+
+      if (!dockDragging) {
+        if (Math.sqrt(dx * dx + dy * dy) < DOCK_DRAG_THRESHOLD_PX) return;
+        dockDragging = true;
+        suppressNextRingClick = true;
+        clearSuppressClickTimer();
+        cancelActiveDockAnim();
+        clearDockSnapTimer();
+        if (el.shell && el.shell.setAttribute) {
+          el.shell.setAttribute('data-dock-dragging', 'true');
+        }
+        if (el.topPanel.setPointerCapture && dockPointerId !== null) {
+          try { el.topPanel.setPointerCapture(dockPointerId); } catch (_err) {}
+        }
+      }
+
+      if (ev.cancelable && typeof ev.preventDefault === 'function') ev.preventDefault();
+
+      var nowT = typeof ev.timeStamp === 'number' && ev.timeStamp > 0 ? ev.timeStamp : Date.now();
+      var dt = Math.max(8, nowT - dockLastTime);
+      var instVx = (ev.clientX - dockLastX) / dt;
+      var instVy = (ev.clientY - dockLastY) / dt;
+      dockVx = dockVx * 0.45 + instVx * 0.55;
+      dockVy = dockVy * 0.45 + instVy * 0.55;
+      dockLastX = ev.clientX;
+      dockLastY = ev.clientY;
+      dockLastTime = nowT;
+
+      var vp = getViewportSize();
+      var minLeft = DOCK_EDGE_MARGIN;
+      var maxLeft = Math.max(minLeft, vp.width - dockPanelW - DOCK_EDGE_MARGIN);
+      var minTop = DOCK_EDGE_MARGIN;
+      var maxTop = Math.max(minTop, vp.height - dockPanelH - getDockBottomInset());
+
+      var desiredLeft = clampNum(dockBaseLeft + dockStartOffsetX + dx, minLeft, maxLeft);
+      var desiredTop = clampNum(dockBaseTop + dockStartOffsetY + dy, minTop, maxTop);
+      dockPendingX = desiredLeft - dockBaseLeft;
+      dockPendingY = desiredTop - dockBaseTop;
+
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        if (dockRafId === null) {
+          dockRafId = window.requestAnimationFrame(flushDockDragFrame);
+        }
+      } else {
+        flushDockDragFrame();
+      }
+    }
+
+    function onDockPointerEnd(ev) {
+      if (!dockPointerDown) return;
+      if (dockPointerId !== null && ev && ev.pointerId !== undefined && ev.pointerId !== dockPointerId) return;
+
+      var capturedId = dockPointerId;
+      dockPointerDown = false;
+      dockPointerId = null;
+
+      if (el.topPanel && el.topPanel.releasePointerCapture && capturedId !== null) {
+        try { el.topPanel.releasePointerCapture(capturedId); } catch (_err) {}
+      }
+
+      if (!dockDragging) return;
+
+      dockDragging = false;
+      cancelDockRaf();
+      if (el.shell && el.shell.removeAttribute) {
+        el.shell.removeAttribute('data-dock-dragging');
+      }
+
+      var curOffsetX = dockPendingX;
+      var curOffsetY = dockPendingY;
+      var curLeft = dockBaseLeft + curOffsetX;
+      var curTop = dockBaseTop + curOffsetY;
+      var vp = getViewportSize();
+      var snap = computeEdgeSnap({
+        x: curLeft,
+        y: curTop,
+        vx: dockVx,
+        vy: dockVy,
+        viewportW: vp.width,
+        viewportH: vp.height,
+        panelW: dockPanelW,
+        panelH: dockPanelH,
+        margin: DOCK_EDGE_MARGIN,
+        bottomInset: getDockBottomInset()
+      });
+
+      var targetOffsetX = Math.round(snap.x - dockBaseLeft);
+      var targetOffsetY = Math.round(snap.y - dockBaseTop);
+      var startTilt = prefersReducedMotion() ? 0 : clampNum(dockVx * 8, -7, 7);
+      var counterTilt = prefersReducedMotion() ? 0 : clampNum(-startTilt * 0.35, -2.5, 2.5);
+
+      dockOffsetX = targetOffsetX;
+      dockOffsetY = targetOffsetY;
+      dockEdge = snap.edge;
+      if (el.shell && el.shell.setAttribute) {
+        el.shell.setAttribute('data-dock-edge', snap.edge);
+      }
+
+      clearSuppressClickTimer();
+      suppressClickTimer = window.setTimeout(function () {
+        suppressClickTimer = null;
+        suppressNextRingClick = false;
+      }, 60);
+
+      var panel = el.topPanel;
+      if (!panel || !panel.style) return;
+
+      if (prefersReducedMotion()) {
+        applyDockRestingTransform();
+        return;
+      }
+
+      var fromTransform = 'translate3d(' + curOffsetX.toFixed(1) + 'px, ' + curOffsetY.toFixed(1) + 'px, 0) rotate(' + startTilt.toFixed(2) + 'deg) scale(1.03)';
+      var settleTransform = 'translate3d(' + targetOffsetX + 'px, ' + targetOffsetY + 'px, 0) rotate(' + counterTilt.toFixed(2) + 'deg) scale(0.99)';
+      var toTransform = 'translate3d(' + targetOffsetX + 'px, ' + targetOffsetY + 'px, 0) rotate(0deg) scale(1)';
+
+      if (typeof panel.animate === 'function') {
+        cancelActiveDockAnim();
+        var anim = panel.animate(
+          [
+            { transform: fromTransform, offset: 0 },
+            { transform: settleTransform, offset: 0.72 },
+            { transform: toTransform, offset: 1 }
+          ],
+          {
+            duration: DOCK_SNAP_MS,
+            easing: DOCK_SWING_EASE,
+            fill: 'none'
+          }
+        );
+        activeDockAnim = anim;
+        applyDockRestingTransform();
+        anim.onfinish = function () {
+          if (activeDockAnim !== anim) return;
+          activeDockAnim = null;
+          applyDockRestingTransform();
+        };
+        anim.oncancel = function () {
+          if (activeDockAnim !== anim) return;
+          activeDockAnim = null;
+        };
+        return;
+      }
+
+      // Compositor-only CSS transition fallback
+      panel.style.transform = fromTransform;
+      panel.style.transition = 'transform ' + DOCK_SNAP_MS + 'ms ' + DOCK_SWING_EASE;
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        dockRafId = window.requestAnimationFrame(function () {
+          dockRafId = null;
+          if (!el.topPanel || !el.topPanel.style) return;
+          el.topPanel.style.transform = 'translate3d(' + targetOffsetX + 'px, ' + targetOffsetY + 'px, 0)';
+        });
+      }
+      clearDockSnapTimer();
+      dockSnapTimer = window.setTimeout(function () {
+        dockSnapTimer = null;
+        applyDockRestingTransform();
+      }, DOCK_SNAP_MS);
     }
 
     function prefersReducedMotion() {
@@ -1492,6 +1930,9 @@
         }
       }
 
+      if (!nextMinimized && barMinimized) {
+        resetDockPosition();
+      }
       clearBarFlip();
       barMinimized = nextMinimized;
       if (el.shell) {
@@ -2266,13 +2707,27 @@
 
     // --- Event Bindings ---
     if (el.ringStage) {
-      el.ringStage.addEventListener('click', scrollToTopIfMinimized);
+      el.ringStage.addEventListener('click', function () {
+        if (suppressNextRingClick) {
+          suppressNextRingClick = false;
+          clearSuppressClickTimer();
+          return;
+        }
+        scrollToTopIfMinimized();
+      });
       el.ringStage.addEventListener('keydown', function (ev) {
         if (barMinimized && (ev.key === 'Enter' || ev.key === ' ')) {
           ev.preventDefault();
           scrollToTopIfMinimized();
         }
       });
+    }
+
+    if (el.topPanel) {
+      el.topPanel.addEventListener('pointerdown', onDockPointerDown);
+      el.topPanel.addEventListener('pointermove', onDockPointerMove);
+      el.topPanel.addEventListener('pointerup', onDockPointerEnd);
+      el.topPanel.addEventListener('pointercancel', onDockPointerEnd);
     }
 
     if (el.dismissNoticeBtn && el.fileNotice) {
@@ -2700,6 +3155,9 @@
         var snap = Engine.getSnapshot(state, Date.now());
         Audio.reacquireWakeLockIfActive(snap.phaseStatus === 'running');
       }
+      if (promptEyeStartedAtMs !== null) {
+        renderPromptEyeTimer(Date.now());
+      }
       dispatchAction({ type: 'TICK' });
     }
 
@@ -2770,8 +3228,15 @@
     }, 250);
 
     return function unmount() {
+      resetDockPosition();
       clearBarFlip();
       cancelScrollRaf();
+      if (el.topPanel) {
+        el.topPanel.removeEventListener('pointerdown', onDockPointerDown);
+        el.topPanel.removeEventListener('pointermove', onDockPointerMove);
+        el.topPanel.removeEventListener('pointerup', onDockPointerEnd);
+        el.topPanel.removeEventListener('pointercancel', onDockPointerEnd);
+      }
       if (heroResizeObserver && typeof heroResizeObserver.disconnect === 'function') {
         heroResizeObserver.disconnect();
         heroResizeObserver = null;
@@ -2795,5 +3260,8 @@
   }
 
   root.PomodoIt = root.PomodoIt || {};
-  root.PomodoIt.UIController = { mount: mount, PALETTES: PALETTES };
+  root.PomodoIt.UIController = { mount: mount, PALETTES: PALETTES, computeEdgeSnap: computeEdgeSnap };
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = root.PomodoIt.UIController;
+  }
 })(typeof window !== 'undefined' ? window : globalThis);

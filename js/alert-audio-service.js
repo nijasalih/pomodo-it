@@ -28,6 +28,7 @@
   var ALARM_REPEAT_MS = 4000;
   var VIBRATE_FOCUS_END = [220, 100, 220, 100, 420];
   var VIBRATE_BREAK_END = [140, 90, 140];
+  var VIBRATE_EYE_REST_DONE = [180, 90, 180];
 
   function clamp(value, min, max, fallback) {
     var num = typeof value === 'number' ? value : Number(value);
@@ -345,6 +346,37 @@
     function previewTone(toneId, volume, fadeIn) {
       unlock();
       return playTone(toneId || 'bell', volume, Boolean(fadeIn));
+    }
+
+    function notifyCue(opts) {
+      var options = opts && typeof opts === 'object' ? opts : {};
+      var playSound = options.sound !== false;
+      var doVibrate = options.vibrate !== false;
+      var playedSound = false;
+      var vibrated = false;
+
+      if (playSound) {
+        unlock();
+        var vol = clamp(options.volume, 0, 1, 0.7);
+        if (vol > 0) {
+          playedSound = playTone(options.toneId || 'chime', vol, Boolean(options.fadeIn));
+        }
+      }
+
+      if (doVibrate) {
+        var nav = getNav();
+        if (nav && typeof nav.vibrate === 'function') {
+          safeCall(function () {
+            var pattern = Array.isArray(options.pattern)
+              ? options.pattern.slice()
+              : VIBRATE_EYE_REST_DONE.slice();
+            nav.vibrate(pattern);
+            vibrated = true;
+          });
+        }
+      }
+
+      return { sound: playedSound, vibrate: vibrated };
     }
 
     function fireVibration(phase) {
@@ -769,6 +801,7 @@
       AMBIENT_KINDS: AMBIENT_KINDS,
       unlock: unlock,
       previewTone: previewTone,
+      notifyCue: notifyCue,
       startAlarm: startAlarm,
       stopAlarm: stopAlarm,
       setAmbient: setAmbient,

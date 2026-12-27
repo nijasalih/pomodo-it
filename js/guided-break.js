@@ -182,6 +182,8 @@
     var getHydration = typeof options.getHydration === 'function' ? options.getHydration : null;
     var onHydrationChange = typeof options.onHydrationChange === 'function' ? options.onHydrationChange : null;
     var onWellnessLog = typeof options.onWellnessLog === 'function' ? options.onWellnessLog : null;
+    var onEyeStart = typeof options.onEyeStart === 'function' ? options.onEyeStart : null;
+    var onEyeComplete = typeof options.onEyeComplete === 'function' ? options.onEyeComplete : null;
 
     var destroyed = false;
     var isBreakActive = false;
@@ -353,8 +355,13 @@
           eyeStartBtn.disabled = false;
         }
         panelEl.setAttribute('data-eye-done', 'true');
-        if (justCompleted && onWellnessLog) {
-          onWellnessLog({ kind: 'eye_rest', response: 'done', detail: '20-20-20' });
+        if (justCompleted) {
+          if (onWellnessLog) {
+            onWellnessLog({ kind: 'eye_rest', response: 'done', detail: '20-20-20' });
+          }
+          if (onEyeComplete) {
+            onEyeComplete();
+          }
         }
       } else {
         panelEl.setAttribute('data-eye-done', 'false');
@@ -368,6 +375,7 @@
 
     function startEyeTimer() {
       if (destroyed) return;
+      if (onEyeStart) onEyeStart();
       stopEyeInterval();
       eyeDone = false;
       var now = Date.now();

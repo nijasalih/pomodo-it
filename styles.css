@@ -565,10 +565,12 @@ body {
   width: auto;
   max-width: calc(100vw - 32px);
   margin: 0;
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
   background: var(--panel-bg);
   -webkit-backdrop-filter: var(--panel-blur);
   backdrop-filter: var(--panel-blur);
@@ -577,9 +579,47 @@ body {
   box-shadow: var(--side-dock-shadow);
   isolation: isolate;
   contain: layout style;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.shell[data-focus-bar="minimized"] .brand-bar,
+.shell[data-focus-bar="minimized"][data-dock-dragging="true"] .top-panel {
+  cursor: grabbing;
+  will-change: transform;
+}
+
+.shell[data-focus-bar="minimized"] .brand-bar {
+  width: 100%;
+  flex: 0 0 100%;
+  justify-content: center;
+  gap: var(--space-2);
+  padding-bottom: 2px;
+}
+
+.shell[data-focus-bar="minimized"] .brand-left {
+  width: 100%;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.shell[data-focus-bar="minimized"] .brand-name {
+  font-size: var(--text-caption);
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.shell[data-focus-bar="minimized"] .cycle-dots {
+  gap: var(--space-1);
+}
+
+.shell[data-focus-bar="minimized"] .cycle-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.shell[data-focus-bar="minimized"] .brand-right,
 .shell[data-focus-bar="minimized"] .preset-row,
 .shell[data-focus-bar="minimized"] .ring-side,
 .shell[data-focus-bar="minimized"] .sub-status,
@@ -669,6 +709,8 @@ body {
   border-radius: var(--radius-btn);
   font-size: var(--text-caption);
   white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
   transition: transform var(--motion-enter) var(--focus-bar-ease), opacity var(--motion-exit) var(--ease-accel), background-color var(--motion-micro) var(--ease-standard);
 }
 
@@ -2099,26 +2141,44 @@ select:focus-visible {
   padding: var(--space-2) var(--space-3);
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
 }
 
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar,
+.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar,
+.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar {
+  width: 100%;
+  flex: 0 0 100%;
+  justify-content: flex-start;
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+
+.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .brand-name,
+.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .brand-name,
+.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .brand-name {
+  font-size: var(--text-body);
+  line-height: 1.2;
+}
+
+.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .brand-right,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .preset-row,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .stats-strip,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .focus-launchers,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .ring-side,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .sub-status,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .controls [data-action="OPEN_CANCEL"],
-.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar,
+.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .brand-right,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .preset-row,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .stats-strip,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .focus-launchers,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .ring-side,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .sub-status,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .controls [data-action="OPEN_CANCEL"],
-.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar,
+.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .brand-right,
 .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .preset-row,
 .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .stats-strip,
 .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .focus-launchers,
@@ -2562,8 +2622,15 @@ select:focus-visible {
     border-radius: var(--radius-panel);
     border: 1px solid var(--panel-border);
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
     gap: var(--space-3);
+  }
+
+  .shell[data-focus-bar="minimized"] .brand-left {
+    flex-direction: column;
+    gap: var(--space-1);
+    text-align: center;
   }
 
   .shell[data-focus-bar="minimized"] .ring-stage {
