@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pomodo It — All Unit Tests</title>
+  <style>
+    body { margin: 0; padding: 20px; background: #000; color: #f2f2f2; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    h1 { font-size: 16px; margin: 0 0 12px; }
+    h2 { font-size: 13px; margin: 16px 0 8px; color: #a1a1aa; text-transform: uppercase; letter-spacing: 0.06em; }
+    .summary { padding: 10px 12px; border-radius: 10px; margin-bottom: 14px; background: #111; border: 1px solid #262626; }
+    .pass { color: #36d399; }
+    .fail { color: #ff6b6b; }
+    ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+    li { padding: 8px 10px; border-radius: 8px; background: #0c0c0c; border: 1px solid #1f1f1f; font-size: 12px; }
+    pre { margin: 6px 0 0; color: #ff9c9c; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Pomodo It — Full Test Suite</h1>
+  <div id="summary" class="summary">Running…</div>
+  <div id="suites"></div>
+  <script src="../js/timer-engine.js"></script>
+  <script src="../js/store-repository.js"></script>
+  <script src="../js/alert-audio-service.js"></script>
+  <script src="../js/guided-break.js"></script>
+  <script src="../js/analytics-aggregator.js"></script>
+  <script src="../js/ui-controller.js"></script>
+  <script src="./timer-engine.test.js"></script>
+  <script src="./alert-audio.test.js"></script>
+  <script src="./guided-break.test.js"></script>
+  <script src="./analytics-aggregator.test.js"></script>
+  <script src="./review-regressions.test.js"></script>
+  <script src="./focus-bar-layout.test.js"></script>
+  <script src="./ui-revamp-standards.test.js"></script>
+  <script>
+    (function () {
+      var suites = window.PomodoItTestSuites || [];
+      var total = 0, passed = 0, failed = 0;
+      var container = document.getElementById('suites');
+      suites.forEach(function (suite) {
+        total += suite.total;
+        passed += suite.passed;
+        failed += suite.failed;
+        var h = document.createElement('h2');
+        var sName = suite.suite || suite.name || 'Suite';
+        h.textContent = sName + ' — ' + suite.passed + ' / ' + suite.total;
+        container.appendChild(h);
+        var ul = document.createElement('ul');
+        (suite.results || []).forEach(function (r) {
+          var li = document.createElement('li');
+          li.className = r.ok ? 'pass' : 'fail';
+          li.textContent = (r.ok ? 'PASS  ' : 'FAIL  ') + r.name;
+          if (r.error) {
+            var pre = document.createElement('pre');
+            pre.textContent = r.error;
+            li.appendChild(pre);
+          }
+          ul.appendChild(li);
+        });
+        container.appendChild(ul);
+      });
+      var summary = document.getElementById('summary');
+      summary.className = 'summary ' + (failed === 0 ? 'pass' : 'fail');
+      summary.textContent = passed + ' / ' + total + ' passed across ' + suites.length + ' suites' + (failed ? ' (' + failed + ' failed)' : '');
+    })();
+  </script>
+</body>
+</html>
