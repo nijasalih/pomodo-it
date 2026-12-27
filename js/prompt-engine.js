@@ -133,6 +133,31 @@
     };
   }
 
+  function serializeState(state) {
+    var s = state ? cloneState(state) : createState('');
+    s.activePrompt = null;
+    return s;
+  }
+
+  function hydrateState(raw, fallbackDayKey) {
+    var base = createState(fallbackDayKey);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+    return {
+      dayKey: typeof raw.dayKey === 'string' && raw.dayKey ? raw.dayKey : base.dayKey,
+      sessionKey: typeof raw.sessionKey === 'string' ? raw.sessionKey : '',
+      activePrompt: null,
+      lastDismissedAtMs: isFiniteNum(raw.lastDismissedAtMs) ? raw.lastDismissedAtMs : null,
+      lastHydrationElapsedSec: isFiniteNum(raw.lastHydrationElapsedSec) ? Math.max(0, Math.floor(raw.lastHydrationElapsedSec)) : 0,
+      lastEyeElapsedSec: isFiniteNum(raw.lastEyeElapsedSec) ? Math.max(0, Math.floor(raw.lastEyeElapsedSec)) : 0,
+      hydrationSnoozedUntilMs: isFiniteNum(raw.hydrationSnoozedUntilMs) ? raw.hydrationSnoozedUntilMs : null,
+      eyeSnoozedUntilMs: isFiniteNum(raw.eyeSnoozedUntilMs) ? raw.eyeSnoozedUntilMs : null,
+      breakPromptShownForSession: raw.breakPromptShownForSession === true,
+      taskNudgeShownForSession: raw.taskNudgeShownForSession === true,
+      ambientNudgeShownForSession: raw.ambientNudgeShownForSession === true,
+      goalCelebratedToday: raw.goalCelebratedToday === true
+    };
+  }
+
   function pickStretch(stretches, breakIndex) {
     var list = Array.isArray(stretches) && stretches.length > 0 ? stretches : DEFAULT_STRETCHES;
     var idx = isFiniteNum(breakIndex) ? Math.floor(breakIndex) : 0;
@@ -365,6 +390,11 @@
       return { state: s, prompt: null, logEvent: null };
     }
 
+    if (prompt.isPreview === true) {
+      s.activePrompt = null;
+      return { state: s, prompt: null, logEvent: null };
+    }
+
     var logEvent = null;
     var normalizedAction = action === 'accept' || action === 'snooze' || action === 'skip' ? action : 'skip';
 
@@ -434,6 +464,8 @@
     sanitizeReminderSettings: sanitizeReminderSettings,
     parsePageFromHash: parsePageFromHash,
     createState: createState,
+    serializeState: serializeState,
+    hydrateState: hydrateState,
     buildPrompt: buildPrompt,
     evaluate: evaluate,
     resolvePrompt: resolvePrompt

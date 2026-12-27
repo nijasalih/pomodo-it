@@ -179,7 +179,8 @@
         'var(--text-body)': true,
         'var(--text-heading)': true,
         'var(--text-hero)': true,
-        '28px': true
+        '28px': true,
+        '16px': true /* iOS Safari >= 16px form control minimum to prevent auto-zoom */
       };
       var bad = [];
       var re = /font-size:\s*([^;]+);/g;

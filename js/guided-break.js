@@ -181,6 +181,7 @@
     var options = opts && typeof opts === 'object' ? opts : {};
     var getHydration = typeof options.getHydration === 'function' ? options.getHydration : null;
     var onHydrationChange = typeof options.onHydrationChange === 'function' ? options.onHydrationChange : null;
+    var onWellnessLog = typeof options.onWellnessLog === 'function' ? options.onWellnessLog : null;
 
     var destroyed = false;
     var isBreakActive = false;
@@ -201,6 +202,7 @@
     var breathStartedAtMs = null;
     var breathIntervalId = null;
     var lastBreathStepKey = '';
+    var breathCycleLogged = false;
 
     containerEl.innerHTML = [
       '<section class="card gb-panel" data-break-active="false" aria-label="Guided break recovery">',
@@ -261,8 +263,8 @@
       '            <circle class="gb-orb-core" cx="60" cy="60" r="30"></circle>',
       '          </svg>',
       '        </div>',
-      '        <div class="gb-orb-text" aria-live="polite">',
-      '          <div class="gb-breath-label" data-breath-label>Ready</div>',
+      '        <div class="gb-orb-text">',
+      '          <div class="gb-breath-label" data-breath-label aria-live="polite">Ready</div>',
       '          <div class="gb-breath-count" data-breath-count>Box 4-4-4-4</div>',
       '        </div>',
       '      </div>',
@@ -322,8 +324,9 @@
     function renderEyeTimer(nowMs) {
       var remainingSec = EYE_REST_SEC;
       var done = false;
+      var wasRunning = eyeStartedAtMs !== null;
 
-      if (eyeStartedAtMs !== null) {
+      if (wasRunning) {
         var state = getEyeTimerRemaining(eyeStartedAtMs, nowMs);
         remainingSec = state.remainingSec;
         done = state.done;
@@ -340,6 +343,7 @@
       if (eyeProgressbarEl) eyeProgressbarEl.setAttribute('aria-valuenow', String(elapsedSec));
 
       if (done) {
+        var justCompleted = wasRunning && !eyeDone;
         eyeDone = true;
         eyeStartedAtMs = null;
         stopEyeInterval();
@@ -349,6 +353,9 @@
           eyeStartBtn.disabled = false;
         }
         panelEl.setAttribute('data-eye-done', 'true');
+        if (justCompleted && onWellnessLog) {
+          onWellnessLog({ kind: 'eye_rest', response: 'done', detail: '20-20-20' });
+        }
       } else {
         panelEl.setAttribute('data-eye-done', 'false');
         if (eyeCueEl) eyeCueEl.textContent = 'Look 20 ft away for 20s';
@@ -475,7 +482,7 @@
       var pattern = resolvePattern(breathPatternId);
       if (!breathRunning || breathStartedAtMs === null) {
         lastBreathStepKey = '';
-        if (breathLabelEl) breathLabelEl.textContent = 'Ready';
+        if (breathLabelEl && breathLabelEl.textContent !== 'Ready') breathLabelEl.textContent = 'Ready';
         if (breathCountEl) breathCountEl.textContent = pattern.label;
         if (breathToggleBtn) breathToggleBtn.textContent = 'Start';
         if (breathOrbEl) {
@@ -489,9 +496,19 @@
       var elapsedSec = Math.max(0, (nowMs - breathStartedAtMs) / 1000);
       var state = getBreathState(breathPatternId, elapsedSec);
 
-      if (breathLabelEl) breathLabelEl.textContent = state.stepLabel;
+      if (breathLabelEl && breathLabelEl.textContent !== state.stepLabel) {
+        breathLabelEl.textContent = state.stepLabel;
+      }
       if (breathCountEl) breathCountEl.textContent = state.stepRemainingSec + 's';
       if (breathToggleBtn) breathToggleBtn.textContent = 'Stop';
+
+      if (!breathCycleLogged && onWellnessLog) {
+        var patternTotalSec = getPatternDurationSec(pattern);
+        if (patternTotalSec > 0 && elapsedSec >= patternTotalSec) {
+          breathCycleLogged = true;
+          onWellnessLog({ kind: 'breathing', response: 'done', detail: pattern.label });
+        }
+      }
 
       if (breathOrbEl) {
         breathOrbEl.setAttribute('data-breathing', 'true');
@@ -531,6 +548,7 @@
       if (destroyed) return;
       stopBreathInterval();
       breathRunning = true;
+      breathCycleLogged = false;
       breathStartedAtMs = Date.now();
       lastBreathStepKey = '';
       renderBreathFrame(breathStartedAtMs);

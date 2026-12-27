@@ -358,6 +358,12 @@
       return ok;
     }
 
+    function scheduleNodeDisconnect(node, delayMs) {
+      setTimer(function () {
+        safeCall(function () { node.disconnect(); });
+      }, delayMs);
+    }
+
     function stopAlarm() {
       alarmRunning = false;
       clearRepeat(alarmIntervalId);
@@ -370,17 +376,17 @@
         var gain = activeAlarmGains.pop();
         safeCall(function () {
           rampGain(gain.gain, 0.0001, now, 0.03);
-          gain.disconnect();
         });
+        scheduleNodeDisconnect(gain, 45);
       }
 
       while (activeAlarmOscs.length) {
         var osc = activeAlarmOscs.pop();
         safeCall(function () {
           osc.onended = null;
-          osc.stop(now + 0.02);
-          osc.disconnect();
+          osc.stop(now + 0.04);
         });
+        scheduleNodeDisconnect(osc, 50);
       }
 
       var nav = getNav();
@@ -676,8 +682,8 @@
         tag: 'pomodo-it-phase-end',
         renotify: true,
         requireInteraction: true,
-        icon: './icons/icon.svg',
-        badge: './icons/icon.svg',
+        icon: './icons/icon-192.png',
+        badge: './icons/icon-192.png',
         actions: [
           { action: 'advance', title: advanceTitle },
           { action: 'dismiss', title: 'Dismiss' },
@@ -694,7 +700,7 @@
           var n = new Notif(title, {
             body: body,
             tag: 'pomodo-it-phase-end',
-            icon: './icons/icon.svg'
+            icon: './icons/icon-192.png'
           });
           return Boolean(n);
         } catch (_err) {

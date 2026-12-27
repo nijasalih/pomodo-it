@@ -65,6 +65,8 @@
   }
 
   var MAX_LOG_ENTRIES = 200;
+  var MAX_SESSION_LOGS = 2000;
+  var MAX_INTERRUPTION_LOGS = 500;
 
   function createDefaultReminders() {
     return {
@@ -224,7 +226,8 @@
       wellnessLogs: [],
       interruptionLogs: [],
       timer: null,
-      sessionLogs: []
+      sessionLogs: [],
+      promptState: null
     };
   }
 
@@ -239,9 +242,10 @@
       hydration: sanitizeHydration(parsed.hydration, key),
       hydrationLogs: sanitizeObjectArray(parsed.hydrationLogs, MAX_LOG_ENTRIES),
       wellnessLogs: sanitizeObjectArray(parsed.wellnessLogs, MAX_LOG_ENTRIES),
-      interruptionLogs: sanitizeObjectArray(parsed.interruptionLogs),
+      interruptionLogs: sanitizeObjectArray(parsed.interruptionLogs, MAX_INTERRUPTION_LOGS),
       timer: isPlainObject(parsed.timer) ? parsed.timer : null,
-      sessionLogs: sanitizeObjectArray(parsed.sessionLogs)
+      sessionLogs: sanitizeObjectArray(parsed.sessionLogs, MAX_SESSION_LOGS),
+      promptState: isPlainObject(parsed.promptState) ? parsed.promptState : null
     };
   }
 

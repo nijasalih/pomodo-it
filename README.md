@@ -16,9 +16,9 @@ After the first load, **Pomodo It** caches its full app shell via `sw.js` and wo
 
 ---
 
-## Option 2: Zero-Hosting Single File (`pomodo-it-standalone.html`)
+## Option 2: Open Locally (`index.html`)
 
-Copy `pomodo-it-standalone.html` directly onto your Android phone storage and open it in Chrome.
+You can open `index.html` directly on your device without hosting it.
 
 - **Works offline with zero hosting:** timer, Flowtime, overtime, Break Debt, presets, Web Audio chimes, Vibration, ambient noise, guided breaks, tasks, Strict Mode, themes, and localStorage analytics.
 - **Android Chrome `file://` caveat:** Chrome disables standalone **Install app** icons and Service Worker Notification action buttons on `file://` URLs. The app shows a dismissible banner when opened this way.
@@ -45,11 +45,16 @@ If you have `adb` and any local static file server on your computer:
 
 ## Running Unit Tests
 
-- **Browser:** Open `pomodo-it/tests/test-runner.html` to run all 4 zero-dependency test suites.
+- **Browser:** Open `pomodo-it/tests/test-runner.html` to run all 9 zero-dependency test suites.
 - **Node.js (optional):**
   ```bash
   node pomodo-it/tests/timer-engine.test.js
   node pomodo-it/tests/alert-audio.test.js
   node pomodo-it/tests/guided-break.test.js
   node pomodo-it/tests/analytics-aggregator.test.js
+  node pomodo-it/tests/review-regressions.test.js
+  node pomodo-it/tests/focus-bar-layout.test.js
+  node pomodo-it/tests/ui-revamp-standards.test.js
+  node pomodo-it/tests/prompt-engine.test.js
+  node pomodo-it/tests/app-pages.test.js
   ```

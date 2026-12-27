@@ -143,6 +143,7 @@
         return Prompt.parsePageFromHash(hash);
       }
       var cleaned = String(hash || '').replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+      if (cleaned === 'sec-focus' || cleaned === 'sec-break') return 'focus';
       if (cleaned === 'sec-tasks') return 'tasks';
       if (cleaned === 'sec-stats') return 'stats';
       if (cleaned === 'sec-settings') return 'settings';
@@ -191,10 +192,14 @@
     if (!Array.isArray(data.wellnessLogs)) data.wellnessLogs = [];
 
     var breakCounter = 0;
+    var stretchTipOffset = 0;
     var sessionSeq = 0;
-    var activeSessionPhase = state.phase;
+    var tasksVersion = 1;
+    var todayFocusCache = { dayKey: '', logCount: -1, lastEntryMs: -1, totalSec: 0 };
     var activeSessionWasIdle = state.phaseStatus === 'idle';
-    var promptState = Prompt ? Prompt.createState(todayKey) : null;
+    var promptState = Prompt
+      ? (typeof Prompt.hydrateState === 'function' ? Prompt.hydrateState(data.promptState, todayKey) : Prompt.createState(todayKey))
+      : null;
     var currentRenderedPromptId = null;
     var promptEyeStartedAtMs = null;
     var promptEyeIntervalId = null;
@@ -441,10 +446,10 @@
       '    </section>',
       '  </div>',
       '',
-      '  <aside class="prompt-toast" data-prompt-card data-prompt-type="" role="status" aria-live="polite" hidden>',
+      '  <aside class="prompt-toast" data-prompt-card data-prompt-type="" hidden>',
       '    <div class="prompt-head">',
       '      <div class="prompt-icon" data-prompt-icon>' + iconSvg('wellness') + '</div>',
-      '      <div class="prompt-copy">',
+      '      <div class="prompt-copy" role="status" aria-live="polite">',
       '        <strong class="prompt-title" data-prompt-title></strong>',
       '        <p class="prompt-body" data-prompt-body></p>',
       '      </div>',
@@ -457,6 +462,7 @@
       '    <div class="prompt-actions">',
       '      <button type="button" class="btn btn-primary btn-sm" data-prompt-accept>Yes</button>',
       '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-secondary hidden>More</button>',
+      '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-next hidden>Next tip</button>',
       '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-snooze hidden>Snooze</button>',
       '      <button type="button" class="btn btn-ghost btn-sm" data-prompt-skip>Skip</button>',
       '    </div>',
@@ -618,8 +624,11 @@
       promptEyeStart: rootEl.querySelector('[data-prompt-eye-start]'),
       promptAccept: rootEl.querySelector('[data-prompt-accept]'),
       promptSecondary: rootEl.querySelector('[data-prompt-secondary]'),
+      promptNext: rootEl.querySelector('[data-prompt-next]'),
       promptSnooze: rootEl.querySelector('[data-prompt-snooze]'),
       promptSkip: rootEl.querySelector('[data-prompt-skip]'),
+      contentStack: rootEl.querySelector('.content-stack'),
+      appNav: rootEl.querySelector('.app-nav'),
       remHydration: rootEl.querySelector('[data-rem-hydration]'),
       remEye: rootEl.querySelector('[data-rem-eye]'),
       remBreak: rootEl.querySelector('[data-rem-break]'),
@@ -640,13 +649,39 @@
       onHydrationChange: function (nextCups) {
         var prev = data.hydration.cups || 0;
         var clamped = Math.max(0, Math.floor(nextCups));
+        var now = Date.now();
+        var todayK = Engine.formatDayKey(now);
         data.hydration.cups = clamped;
         if (clamped > prev) {
-          appendHydrationLog('yes', 'manual', clamped, Date.now());
+          appendHydrationLog('yes', 'manual', clamped, now);
+        } else if (clamped < prev && Array.isArray(data.hydrationLogs)) {
+          var removeIdx = -1;
+          for (var i = data.hydrationLogs.length - 1; i >= 0; i--) {
+            var h = data.hydrationLogs[i];
+            if (h && h.dayKey === todayK && h.response === 'yes') {
+              if (h.source === 'manual') {
+                removeIdx = i;
+                break;
+              }
+              if (removeIdx === -1) removeIdx = i;
+            }
+          }
+          if (removeIdx !== -1) {
+            data.hydrationLogs.splice(removeIdx, 1);
+          }
         }
         persist();
         syncLauncherBadges();
         lastStatsKey = '';
+        renderStats(todayK);
+      },
+      onWellnessLog: function (entry) {
+        if (!entry || !entry.kind) return;
+        var now = Date.now();
+        appendWellnessLog(entry.kind, entry.response || 'done', entry.detail || '', now);
+        persist();
+        lastStatsKey = '';
+        renderStats(Engine.formatDayKey(now));
       }
     });
 
@@ -690,8 +725,58 @@
       }
     }
 
+    function setBackgroundInert(isModalOpen) {
+      var targets = [el.focusBarSlot, el.contentStack, el.appNav, el.promptCard];
+      for (var i = 0; i < targets.length; i++) {
+        var node = targets[i];
+        if (!node) continue;
+        if (isModalOpen) {
+          if (node.setAttribute) {
+            node.setAttribute('aria-hidden', 'true');
+            node.setAttribute('inert', '');
+          }
+        } else {
+          if (node.removeAttribute) {
+            node.removeAttribute('aria-hidden');
+            node.removeAttribute('inert');
+          }
+        }
+      }
+    }
+
+    function getFocusableIn(container) {
+      if (!container || typeof container.querySelectorAll !== 'function') return [];
+      var list = container.querySelectorAll('button:not([disabled]), input:not([disabled]):not([hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      var out = [];
+      for (var i = 0; i < list.length; i++) {
+        var node = list[i];
+        if (node && !node.hidden) out.push(node);
+      }
+      return out;
+    }
+
+    function trapModalFocus(container, ev) {
+      var focusables = getFocusableIn(container);
+      if (!focusables.length) return;
+      var first = focusables[0];
+      var last = focusables[focusables.length - 1];
+      var active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (ev.shiftKey) {
+        if (active === first || (container.contains && !container.contains(active))) {
+          ev.preventDefault();
+          if (typeof last.focus === 'function') last.focus();
+        }
+      } else {
+        if (active === last || (container.contains && !container.contains(active))) {
+          ev.preventDefault();
+          if (typeof first.focus === 'function') first.focus();
+        }
+      }
+    }
+
     function navigateTo(page, updateHash) {
       var target = Object.prototype.hasOwnProperty.call(VALID_PAGES, page) ? page : 'focus';
+      var pageChanged = target !== currentPage;
       currentPage = target;
       if (el.shell && el.shell.setAttribute) {
         el.shell.setAttribute('data-page', target);
@@ -717,14 +802,18 @@
           }
         } catch (_err) {}
       }
-      if (target === 'focus') {
-        syncFocusBarToScroll(false);
-        updatePanelOffset();
-      } else {
+      if (pageChanged) {
+        cachedHeroHeight = 0;
+        if (el.focusBarSlot && el.focusBarSlot.style) {
+          el.focusBarSlot.style.minHeight = '';
+        }
+        setFocusBarMode(false, false);
         if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
           try { window.scrollTo(0, 0); } catch (_err) {}
         }
       }
+      measureHeroHeight();
+      updatePanelOffset();
     }
 
     function openDrawerSheet(which, triggerEl) {
@@ -735,12 +824,21 @@
       if (openSheet === 'wellness') {
         guidedHandle.syncHydration();
       }
+      setBackgroundInert(Boolean(openSheet));
+      var activeDialog = openSheet === 'ambient' ? el.ambientSheet : (openSheet === 'wellness' ? el.wellnessSheet : null);
+      if (activeDialog) {
+        var focusTarget = activeDialog.querySelector ? activeDialog.querySelector('[data-close-sheet]') : null;
+        if (focusTarget && typeof focusTarget.focus === 'function') {
+          try { focusTarget.focus(); } catch (_err) {}
+        }
+      }
     }
 
     function closeDrawerSheet() {
       openSheet = null;
       if (el.ambientSheet) el.ambientSheet.hidden = true;
       if (el.wellnessSheet) el.wellnessSheet.hidden = true;
+      setBackgroundInert(cancelModalOpen);
       if (sheetTriggerEl && typeof sheetTriggerEl.focus === 'function') {
         try { sheetTriggerEl.focus(); } catch (_err) {}
       }
@@ -846,14 +944,19 @@
 
       if (el.promptAccept) el.promptAccept.textContent = prompt.ctaAccept || 'Done';
       if (el.promptSecondary) {
-        if (prompt.type === 'breakExercise') {
-          el.promptSecondary.textContent = prompt.ctaNext || 'Next tip';
-          el.promptSecondary.hidden = false;
-        } else if (prompt.ctaSecondary) {
+        if (prompt.ctaSecondary) {
           el.promptSecondary.textContent = prompt.ctaSecondary;
           el.promptSecondary.hidden = false;
         } else {
           el.promptSecondary.hidden = true;
+        }
+      }
+      if (el.promptNext) {
+        if (prompt.type === 'breakExercise' && prompt.ctaNext) {
+          el.promptNext.textContent = prompt.ctaNext;
+          el.promptNext.hidden = false;
+        } else {
+          el.promptNext.hidden = true;
         }
       }
       if (el.promptSnooze) {
@@ -881,16 +984,35 @@
       return data.settings.reminders || {};
     }
 
+    function getTodayFocusSeconds(dayKey) {
+      var len = data.sessionLogs.length;
+      var lastEntry = len > 0 ? data.sessionLogs[len - 1] : null;
+      var lastMs = lastEntry && typeof lastEntry.endedAtMs === 'number' ? lastEntry.endedAtMs : -1;
+      if (
+        todayFocusCache.dayKey === dayKey &&
+        todayFocusCache.logCount === len &&
+        todayFocusCache.lastEntryMs === lastMs
+      ) {
+        return todayFocusCache.totalSec;
+      }
+      var total = 0;
+      for (var i = 0; i < len; i++) {
+        var entry = data.sessionLogs[i];
+        if (entry && entry.phase === 'focus' && entry.dayKey === dayKey && typeof entry.actualSeconds === 'number') {
+          total += Math.max(0, entry.actualSeconds);
+        }
+      }
+      todayFocusCache.dayKey = dayKey;
+      todayFocusCache.logCount = len;
+      todayFocusCache.lastEntryMs = lastMs;
+      todayFocusCache.totalSec = total;
+      return total;
+    }
+
     function buildPromptContext(snap, nowMs) {
       var dayKey = Engine.formatDayKey(nowMs);
       var goalSec = Math.max(60, Math.round((data.settings.goalMinutes || 120) * 60));
-      var todayFocusSec = 0;
-      for (var i = 0; i < data.sessionLogs.length; i++) {
-        var entry = data.sessionLogs[i];
-        if (entry && entry.phase === 'focus' && entry.dayKey === dayKey && typeof entry.actualSeconds === 'number') {
-          todayFocusSec += Math.max(0, entry.actualSeconds);
-        }
-      }
+      var todayFocusSec = getTodayFocusSeconds(dayKey);
       return {
         nowMs: nowMs,
         dayKey: dayKey,
@@ -903,43 +1025,67 @@
         hydrationCups: data.hydration.cups || 0,
         hydrationTarget: data.settings.hydrationTarget || 8,
         goalMet: todayFocusSec >= goalSec,
-        breakIndex: breakCounter,
+        breakIndex: breakCounter + stretchTipOffset,
         stretches: Guided.STRETCH_PROMPTS,
         reminders: getPromptReminders()
       };
     }
 
+    function snapshotPromptStateForPersist() {
+      if (!promptState) return null;
+      if (Prompt && typeof Prompt.serializeState === 'function') {
+        return Prompt.serializeState(promptState);
+      }
+      var copy = Object.assign({}, promptState);
+      if (copy.activePrompt && copy.activePrompt.isPreview) {
+        copy.activePrompt = null;
+      }
+      return copy;
+    }
+
     function evaluatePrompts(snap, nowMs) {
       if (!Prompt || !promptState) return;
+      var prevPromptId = promptState.activePrompt ? promptState.activePrompt.id : null;
       var res = Prompt.evaluate(promptState, buildPromptContext(snap, nowMs));
       promptState = res.state;
+      var nextPromptId = res.prompt ? res.prompt.id : null;
+      if (nextPromptId !== prevPromptId && !(res.prompt && res.prompt.isPreview)) {
+        data.promptState = snapshotPromptStateForPersist();
+        persist();
+      }
       renderPromptCard(res.prompt);
     }
 
     function handlePromptAction(action) {
       if (!Prompt || !promptState || !promptState.activePrompt) return;
       var active = promptState.activePrompt;
+      var isPreview = Boolean(active.isPreview);
       var now = Date.now();
       var dayKey = Engine.formatDayKey(now);
       var reminders = getPromptReminders();
 
+      if (action === 'next' && active.type === 'breakExercise') {
+        stretchTipOffset += 1;
+        var stretches = Guided.STRETCH_PROMPTS || [];
+        var nextIdx = stretches.length ? ((breakCounter + stretchTipOffset) % stretches.length) : 0;
+        var updated = Prompt.buildPrompt('breakExercise', buildPromptContext(Engine.getSnapshot(state, now), now), nextIdx);
+        if (isPreview) updated.isPreview = true;
+        promptState.activePrompt = updated;
+        renderPromptCard(updated);
+        return;
+      }
+
       if (action === 'secondary') {
         if (active.type === 'breakExercise') {
-          breakCounter += 1;
-          var stretches = Guided.STRETCH_PROMPTS || [];
-          var nextIdx = stretches.length ? (breakCounter % stretches.length) : 0;
-          var updated = Prompt.buildPrompt('breakExercise', buildPromptContext(Engine.getSnapshot(state, now), now), nextIdx);
-          promptState.activePrompt = updated;
-          renderPromptCard(updated);
-          return;
-        }
-        if (active.type === 'goalReached') {
+          openDrawerSheet('wellness');
+          action = 'accept';
+        } else if (active.type === 'goalReached') {
           navigateTo('stats');
           action = 'accept';
         }
       }
 
-      if (action === 'accept' && active.type === 'hydration') {
+      if (!isPreview && action === 'accept' && active.type === 'hydration') {
         data.hydration.cups = Math.max(0, (data.hydration.cups || 0) + 1);
       }
 
@@ -951,26 +1097,31 @@
       });
       promptState = resolved.state;
 
-      if (resolved.logEvent && resolved.logEvent.entry) {
-        if (resolved.logEvent.category === 'hydration') {
-          if (!Array.isArray(data.hydrationLogs)) data.hydrationLogs = [];
-          data.hydrationLogs.push(resolved.logEvent.entry);
-          if (data.hydrationLogs.length > 200) data.hydrationLogs = data.hydrationLogs.slice(data.hydrationLogs.length - 200);
-        } else if (resolved.logEvent.category === 'wellness') {
-          if (!Array.isArray(data.wellnessLogs)) data.wellnessLogs = [];
-          data.wellnessLogs.push(resolved.logEvent.entry);
-          if (data.wellnessLogs.length > 200) data.wellnessLogs = data.wellnessLogs.slice(data.wellnessLogs.length - 200);
+      if (!isPreview) {
+        data.promptState = snapshotPromptStateForPersist();
+        if (resolved.logEvent && resolved.logEvent.entry) {
+          if (resolved.logEvent.category === 'hydration') {
+            if (!Array.isArray(data.hydrationLogs)) data.hydrationLogs = [];
+            data.hydrationLogs.push(resolved.logEvent.entry);
+            if (data.hydrationLogs.length > 200) data.hydrationLogs = data.hydrationLogs.slice(data.hydrationLogs.length - 200);
+          } else if (resolved.logEvent.category === 'wellness') {
+            if (!Array.isArray(data.wellnessLogs)) data.wellnessLogs = [];
+            data.wellnessLogs.push(resolved.logEvent.entry);
+            if (data.wellnessLogs.length > 200) data.wellnessLogs = data.wellnessLogs.slice(data.wellnessLogs.length - 200);
+          }
+          guidedHandle.syncHydration();
+          syncLauncherBadges();
+          lastStatsKey = '';
+          renderStats(dayKey);
         }
         persist();
-        guidedHandle.syncHydration();
-        syncLauncherBadges();
-        lastStatsKey = '';
-        renderStats(dayKey);
       }
 
       if (action === 'accept') {
         if (active.type === 'hydration') {
-          announce('Hydration logged: ' + (data.hydration.cups || 0) + ' of ' + (data.settings.hydrationTarget || 8) + ' cups.');
+          announce(isPreview
+            ? 'Preview hydration prompt accepted (not logged).'
+            : 'Hydration logged: ' + (data.hydration.cups || 0) + ' of ' + (data.settings.hydrationTarget || 8) + ' cups.');
         } else if (active.type === 'taskNudge') {
           navigateTo('tasks');
         } else if (active.type === 'ambientNudge') {
@@ -989,7 +1140,8 @@
       if (type === 'breakExercise') {
         ctx.phase = 'shortBreak';
       }
-      var preview = Prompt.buildPrompt(type, ctx, breakCounter);
+      var preview = Prompt.buildPrompt(type, ctx, breakCounter + stretchTipOffset);
+      if (preview) preview.isPreview = true;
       promptState.activePrompt = preview;
       renderPromptCard(preview);
     }
@@ -1010,6 +1162,7 @@
     function persist() {
       data.timer = state;
       data.activeTaskId = state.activeTaskId;
+      data.promptState = snapshotPromptStateForPersist();
       var ok = Store.save(data);
       if (el.storageWarning) {
         el.storageWarning.hidden = Boolean(ok);
@@ -1084,7 +1237,10 @@
           data.sessionLogs.push(ev.log);
           if (ev.log.phase === 'focus' && ev.log.status === 'completed' && ev.log.countsAsPomodoro) {
             var task = findTask(state.activeTaskId);
-            if (task) task.actualPomos = (task.actualPomos || 0) + 1;
+            if (task) {
+              task.actualPomos = (task.actualPomos || 0) + 1;
+              tasksVersion += 1;
+            }
           }
         } else if (ev.type === 'interruption_logged' && ev.entry) {
           data.interruptionLogs.push(ev.entry);
@@ -1135,11 +1291,11 @@
 
       if (prevPhase !== state.phase && (state.phase === 'shortBreak' || state.phase === 'longBreak')) {
         breakCounter += 1;
+        stretchTipOffset = 0;
       }
       if (prevPhase !== state.phase || (activeSessionWasIdle && state.phaseStatus === 'running')) {
         sessionSeq += 1;
       }
-      activeSessionPhase = state.phase;
       activeSessionWasIdle = state.phaseStatus === 'idle';
 
       var snap = render(now);
@@ -1172,12 +1328,14 @@
       el.confirmCancelBtn.textContent = isBreak ? 'Cancel Break' : 'Cancel Session';
       if (!isBreak) renderReasonChips();
       el.cancelModal.hidden = false;
+      setBackgroundInert(true);
       (isBreak ? el.confirmCancelBtn : el.reasonNote).focus();
     }
 
     function closeCancelModal() {
       cancelModalOpen = false;
       el.cancelModal.hidden = true;
+      setBackgroundInert(Boolean(openSheet));
       if (cancelTriggerEl && typeof cancelTriggerEl.focus === 'function') {
         cancelTriggerEl.focus();
       }
@@ -1302,8 +1460,11 @@
     function syncRingRestoreA11y(minimized) {
       if (!el.ringStage) return;
       if (minimized) {
+        var clockTxt = el.clock ? el.clock.textContent : '';
+        var phaseTxt = el.phasePill ? el.phasePill.textContent : '';
+        var prefix = clockTxt ? (clockTxt + (phaseTxt ? ' ' + phaseTxt : '') + '. ') : '';
         el.ringStage.setAttribute('role', 'button');
-        el.ringStage.setAttribute('aria-label', 'Scroll to top and expand timer');
+        el.ringStage.setAttribute('aria-label', prefix + 'Scroll to top and expand timer');
         el.ringStage.tabIndex = 0;
       } else {
         if (el.ringStage.removeAttribute) {
@@ -1639,7 +1800,7 @@
     }
 
     function renderTasks(snap) {
-      var key = JSON.stringify(data.tasks) + '|' + (state.activeTaskId || '') + '|' + snap.canSwitchTask + '|' + snap.strictMode + '|' + snap.phase + '|' + snap.phaseStatus;
+      var key = tasksVersion + '|' + (state.activeTaskId || '') + '|' + snap.canSwitchTask + '|' + snap.strictMode + '|' + snap.phase + '|' + snap.phaseStatus;
       if (key === lastTasksKey) return;
       lastTasksKey = key;
 
@@ -1669,6 +1830,7 @@
           var current = findTask(taskId);
           if (!current) return;
           current.completed = !current.completed;
+          tasksVersion += 1;
           persist();
           lastTasksKey = '';
           renderTasks(Engine.getSnapshot(state, Date.now()));
@@ -1714,6 +1876,8 @@
           el.taskForm.elements.title.value = current.title;
           el.taskForm.elements.tag.value = current.tag || '';
           el.taskForm.elements.estPomos.value = String(current.estPomos || 1);
+          setFieldState(el.taskForm.elements.title, el.taskTitleErr, el.taskTitleValid, '', false);
+          setFieldState(el.taskForm.elements.estPomos, el.taskEstErr, el.taskEstValid, '', false);
           el.taskSubmit.textContent = 'Save Edit';
           el.taskCancelEdit.hidden = false;
           el.taskForm.elements.title.focus();
@@ -1728,6 +1892,7 @@
         delBtn.addEventListener('click', function () {
           if (!Engine.canDeleteTask(state, taskId)) return;
           data.tasks = data.tasks.filter(function (x) { return x.id !== taskId; });
+          tasksVersion += 1;
           if (state.activeTaskId === taskId) {
             state = Engine.dispatch(state, { type: 'SET_ACTIVE_TASK', taskId: null }, Date.now()).state;
           }
@@ -2078,8 +2243,8 @@
 
         el.clock.textContent = clockText;
         el.clock.classList.toggle('is-long', clockText.length >= 6);
+        if (barMinimized) syncRingRestoreA11y(true);
 
-        var activeTask = findTask(state.activeTaskId);
         el.activeTaskName.textContent = activeTaskTitle || 'No task selected';
 
         el.resetCycleBtn.disabled = !snap.canResetCycle;
@@ -2173,6 +2338,7 @@
           existing.title = title;
           existing.tag = tag;
           existing.estPomos = est;
+          tasksVersion += 1;
         }
       } else {
         var newTask = {
@@ -2185,6 +2351,7 @@
           createdAtMs: Date.now()
         };
         data.tasks.unshift(newTask);
+        tasksVersion += 1;
         if (!state.activeTaskId) {
           var setRes = Engine.dispatch(state, { type: 'SET_ACTIVE_TASK', taskId: newTask.id }, Date.now());
           state = setRes.state;
@@ -2319,6 +2486,7 @@
 
     if (el.promptAccept) el.promptAccept.addEventListener('click', function () { handlePromptAction('accept'); });
     if (el.promptSecondary) el.promptSecondary.addEventListener('click', function () { handlePromptAction('secondary'); });
+    if (el.promptNext) el.promptNext.addEventListener('click', function () { handlePromptAction('next'); });
     if (el.promptSnooze) el.promptSnooze.addEventListener('click', function () { handlePromptAction('snooze'); });
     if (el.promptSkip) el.promptSkip.addEventListener('click', function () { handlePromptAction('skip'); });
     if (el.promptEyeStart) el.promptEyeStart.addEventListener('click', startPromptEyeTimer);
@@ -2448,12 +2616,21 @@
     });
 
     function onDocumentKeydown(ev) {
-      if (cancelModalOpen && ev.key === 'Escape') {
-        ev.preventDefault();
-        closeCancelModal();
-      } else if (openSheet && ev.key === 'Escape') {
-        ev.preventDefault();
-        closeDrawerSheet();
+      if (cancelModalOpen) {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          closeCancelModal();
+        } else if (ev.key === 'Tab') {
+          trapModalFocus(el.cancelModal, ev);
+        }
+      } else if (openSheet) {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          closeDrawerSheet();
+        } else if (ev.key === 'Tab') {
+          var activeDialog = openSheet === 'ambient' ? el.ambientSheet : el.wellnessSheet;
+          trapModalFocus(activeDialog, ev);
+        }
       }
     }
     document.addEventListener('keydown', onDocumentKeydown);
@@ -2475,11 +2652,23 @@
       var fresh = Store.load();
       data = fresh;
       state = Engine.sanitizeState(fresh.timer);
+      if (fresh.activeTaskId && !state.activeTaskId) {
+        state = Engine.dispatch(state, { type: 'SET_ACTIVE_TASK', taskId: fresh.activeTaskId }, Date.now()).state;
+      }
+      data.settings.palette = applyPalette(data.settings.palette);
+      if (Prompt && typeof Prompt.hydrateState === 'function') {
+        promptState = Prompt.hydrateState(fresh.promptState, Engine.formatDayKey(Date.now()));
+      }
+      tasksVersion += 1;
       lastDayKey = (fresh.hydration && fresh.hydration.dayKey) ? fresh.hydration.dayKey : '';
       lastRenderKey = '';
       lastTasksKey = '';
       lastStatsKey = '';
       lastAmbientStateKey = '';
+      renderAmbientControls();
+      renderSettingsControls(Engine.getSnapshot(state, Date.now()));
+      syncFocusBarModeUI();
+      syncLauncherBadges();
       guidedHandle.syncHydration();
       applySwAction(msg.action);
     }
@@ -2488,11 +2677,12 @@
       navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
     }
 
-    // Handle cold-start SW notification action query parameter once.
+    // Read cold-start SW notification action query parameter early; apply after initial render/hydration.
+    var pendingSwAction = null;
     try {
       if (typeof window !== 'undefined' && window.location && window.location.search && typeof URLSearchParams === 'function') {
         var params = new URLSearchParams(window.location.search);
-        var pendingSwAction = params.get('sw_action');
+        pendingSwAction = params.get('sw_action');
         if (pendingSwAction) {
           params.delete('sw_action');
           var cleanSearch = params.toString();
@@ -2500,7 +2690,6 @@
           if (window.history && window.history.replaceState) {
             window.history.replaceState(null, '', cleanUrl);
           }
-          applySwAction(pendingSwAction);
         }
       }
     } catch (_err) {}
@@ -2564,12 +2753,16 @@
     updatePanelOffset();
     syncAudioAndWakeLock(initialSnap);
     syncLauncherBadges();
-    evaluatePrompts(initialSnap, bootNow);
-    if (pendingBootEvents.length > 0) {
-      handleEvents(pendingBootEvents, state);
-      var postBootMsg = describeTransition(preBootPhase, preBootStatus, preBootAlarm, initialSnap);
-      if (postBootMsg) announce(postBootMsg);
-      lastStatusKey = initialSnap.phase + '|' + initialSnap.phaseStatus + '|' + initialSnap.alarmActive;
+    if (pendingSwAction) {
+      applySwAction(pendingSwAction);
+    } else {
+      evaluatePrompts(initialSnap, bootNow);
+      if (pendingBootEvents.length > 0) {
+        handleEvents(pendingBootEvents, state);
+        var postBootMsg = describeTransition(preBootPhase, preBootStatus, preBootAlarm, initialSnap);
+        if (postBootMsg) announce(postBootMsg);
+        lastStatusKey = initialSnap.phase + '|' + initialSnap.phaseStatus + '|' + initialSnap.alarmActive;
+      }
     }
 
     var intervalId = window.setInterval(function () {
