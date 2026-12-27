@@ -80,7 +80,8 @@
       wakeLock: true,
       ambientKind: 'off',
       ambientVolume: 0.35,
-      autoPauseAmbientOnBreak: true
+      autoPauseAmbientOnBreak: true,
+      focusBarMode: 'auto'
     };
   }
 
@@ -92,6 +93,10 @@
     var presetId = typeof raw.presetId === 'string' && hasOwn(validPresets, raw.presetId)
       ? raw.presetId
       : defaults.presetId;
+    var validBarModes = { auto: true, sticky: true };
+    var focusBarMode = typeof raw.focusBarMode === 'string' && hasOwn(validBarModes, raw.focusBarMode)
+      ? raw.focusBarMode
+      : defaults.focusBarMode;
 
     var rawDur = isPlainObject(raw.customDurationsMin) ? raw.customDurationsMin : {};
     var customDurationsMin = {
@@ -121,7 +126,8 @@
       ambientVolume: clampFloat(raw.ambientVolume, 0, 1, defaults.ambientVolume),
       autoPauseAmbientOnBreak: typeof raw.autoPauseAmbientOnBreak === 'boolean'
         ? raw.autoPauseAmbientOnBreak
-        : defaults.autoPauseAmbientOnBreak
+        : defaults.autoPauseAmbientOnBreak,
+      focusBarMode: focusBarMode
     };
   }
 

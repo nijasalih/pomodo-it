@@ -349,7 +349,7 @@
   var tests = [];
   function test(name, fn) { tests.push({ name: name, fn: fn }); }
 
-  test('renders a single morphing focus bar component with no duplicate side-dock or manual toggles', function () {
+  test('renders a single morphing focus bar with header & settings minimize toggles and no duplicate side-dock', function () {
     var Store = isNode ? require('../js/store-repository.js') : root.PomodoIt.StoreRepository;
     withUiHarness({ data: Store.createDefaultData() }, function (h) {
       var html = h.getMarkup();
@@ -359,8 +359,46 @@
       assert(html.indexOf('data-side-progress') === -1, 'no duplicate side SVG ring');
       assert(html.indexOf('data-side-action') === -1, 'no duplicate side action button');
       assert(html.indexOf('data-side-mute') === -1, 'no duplicate side mute button');
-      assert(html.indexOf('data-toggle-minimize') === -1, 'no manual minimize toggle');
-      assert(html.indexOf('data-cfg-minimize') === -1, 'no settings minimize switch');
+      assert(html.indexOf('data-toggle-minimize') !== -1, 'header minimize mode toggle present');
+      assert(html.indexOf('data-cfg-minimize') !== -1, 'settings minimize mode switch present');
+      assertEq(h.q('.shell').getAttribute('data-focus-bar-mode'), 'auto', 'defaults to auto minimize mode');
+    });
+  });
+
+  test('focusBarMode toggle switches between flush sticky top bar and auto-minimize side capsule', function () {
+    var Store = isNode ? require('../js/store-repository.js') : root.PomodoIt.StoreRepository;
+    var defaults = Store.createDefaultSettings();
+    assertEq(defaults.focusBarMode, 'auto', 'default setting is auto');
+
+    withUiHarness({ data: Store.createDefaultData(), scrollY: 0 }, function (h) {
+      var shell = h.q('.shell');
+      var headerBtn = h.q('[data-toggle-minimize]');
+      var cfgSwitch = h.q('[data-cfg-minimize]');
+
+      // Toggle via header button -> flush sticky mode
+      h.click('[data-toggle-minimize]');
+      assertEq(shell.getAttribute('data-focus-bar-mode'), 'sticky', 'header toggle enters sticky flush mode');
+      assertEq(headerBtn.getAttribute('aria-pressed'), 'false', 'aria-pressed false when minimize disabled');
+      assertEq(cfgSwitch.checked, false, 'settings switch synced off');
+
+      // Scrolling down in sticky mode must NOT minimize to side
+      h.scrollToY(240);
+      assertEq(shell.getAttribute('data-focus-bar'), 'top', 'sticky mode stays flush at top on scroll');
+
+      // Switch back to auto-minimize via Settings while scrolled -> minimizes immediately
+      cfgSwitch.checked = true;
+      var changeEv = typeof Event === 'function'
+        ? new Event('change', { bubbles: true })
+        : { type: 'change', target: cfgSwitch, preventDefault: function () {} };
+      cfgSwitch.dispatchEvent(changeEv);
+      assertEq(shell.getAttribute('data-focus-bar-mode'), 'auto', 'settings switch enables auto-minimize');
+      assertEq(headerBtn.getAttribute('aria-pressed'), 'true', 'aria-pressed true when minimize enabled');
+      assertEq(shell.getAttribute('data-focus-bar'), 'minimized', 'minimizes to side when already scrolled');
+
+      // Switching back to sticky while minimized expands cleanly to flush top
+      h.click('[data-toggle-minimize]');
+      assertEq(shell.getAttribute('data-focus-bar-mode'), 'sticky', 're-enters sticky mode');
+      assertEq(shell.getAttribute('data-focus-bar'), 'top', 'expands cleanly back to flush top');
     });
   });
 

@@ -193,7 +193,7 @@
       : '';
 
     rootEl.innerHTML = [
-      '<main class="shell" data-phase="focus" data-status="idle" data-alarm="false" data-focus-bar="top">',
+      '<main class="shell" data-phase="focus" data-status="idle" data-alarm="false" data-focus-bar="top" data-focus-bar-mode="auto">',
       fileNoticeHtml,
       '  <div class="caveat-banner" data-storage-warning role="alert" hidden>',
       '    <span><strong>Storage full or blocked:</strong> Changes could not be saved locally. Free browser storage or allow site data so sessions are not lost.</span>',
@@ -209,6 +209,7 @@
       '        <span class="badge badge-strict" data-strict-badge hidden>Strict</span>',
       '        <span class="badge badge-debt" data-debt-badge hidden>Debt 0m</span>',
       '        <span class="badge badge-pending" data-pending-badge hidden>Next</span>',
+      '        <button type="button" class="focus-bar-toggle-btn" data-toggle-minimize aria-pressed="true" aria-label="Auto-minimize focus bar to side on scroll" title="Toggle auto-minimize vs flush sticky top"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"></rect><line x1="4" y1="10" x2="20" y2="10"></line></svg></button>',
       '      </div>',
       '    </header>',
       '    <div class="preset-row" role="group" aria-label="Timer presets" data-presets></div>',
@@ -357,6 +358,10 @@
       '      </div>',
       '      <hr class="divider" />',
       '      <div class="toggle-row">',
+      '        <span>Minimize focus bar on scroll<small>Off = flush solid top bar with zero peeking edges.</small></span>',
+      '        <label class="switch"><input type="checkbox" aria-label="Minimize focus bar on scroll" data-cfg-minimize /><span class="switch-track"></span></label>',
+      '      </div>',
+      '      <div class="toggle-row">',
       '        <span>Strict Mode<small data-strict-desc>Blocks Pause, task switch, active delete &amp; Reset Cycle during focus. Toggleable when idle.</small></span>',
       '        <label class="switch"><input type="checkbox" aria-label="Strict Mode" data-cfg-strict /><span class="switch-track"></span></label>',
       '      </div>',
@@ -450,6 +455,8 @@
       cfgHydration: rootEl.querySelector('[data-cfg-hydration]'),
       cfgError: rootEl.querySelector('[data-cfg-error]'),
       applyCustomBtn: rootEl.querySelector('[data-apply-custom]'),
+      toggleMinimizeBtn: rootEl.querySelector('[data-toggle-minimize]'),
+      cfgMinimize: rootEl.querySelector('[data-cfg-minimize]'),
       cfgStrict: rootEl.querySelector('[data-cfg-strict]'),
       cfgTone: rootEl.querySelector('[data-cfg-tone]'),
       previewToneBtn: rootEl.querySelector('[data-preview-tone]'),
@@ -988,7 +995,45 @@
       }
     }
 
+    function getFocusBarMode() {
+      return data.settings.focusBarMode === 'sticky' ? 'sticky' : 'auto';
+    }
+
+    function syncFocusBarModeUI() {
+      var mode = getFocusBarMode();
+      var autoOn = mode === 'auto';
+      if (el.shell) {
+        el.shell.setAttribute('data-focus-bar-mode', mode);
+      }
+      if (el.toggleMinimizeBtn) {
+        el.toggleMinimizeBtn.setAttribute('aria-pressed', autoOn ? 'true' : 'false');
+        el.toggleMinimizeBtn.setAttribute(
+          'aria-label',
+          autoOn ? 'Auto-minimize to side enabled. Switch to flush sticky top bar.' : 'Flush sticky top bar enabled. Switch to auto-minimize to side.'
+        );
+      }
+      if (el.cfgMinimize) {
+        el.cfgMinimize.checked = autoOn;
+      }
+    }
+
+    function applyFocusBarMode(nextMode, animate) {
+      data.settings.focusBarMode = nextMode === 'sticky' ? 'sticky' : 'auto';
+      syncFocusBarModeUI();
+      if (data.settings.focusBarMode === 'sticky') {
+        setFocusBarMode(false, animate);
+      } else {
+        syncFocusBarToScroll(animate);
+      }
+      updatePanelOffset();
+      persist();
+    }
+
     function syncFocusBarToScroll(animate, deltaY) {
+      if (getFocusBarMode() === 'sticky') {
+        if (barMinimized) setFocusBarMode(false, animate, deltaY);
+        return;
+      }
       var y = readScrollY();
       if (!barMinimized && y >= SCROLL_MINIMIZE_Y) {
         setFocusBarMode(true, animate, deltaY);
@@ -1359,6 +1404,7 @@
 
       el.cfgStrict.checked = Boolean(snap.strictMode);
       el.cfgStrict.disabled = !snap.canToggleStrict;
+      syncFocusBarModeUI();
 
       if (el.cfgTone.options.length === 0) {
         Audio.CHIME_TONES.forEach(function (t) {
@@ -1892,12 +1938,26 @@
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('pointerdown', onFirstGesture);
 
+    if (el.toggleMinimizeBtn) {
+      el.toggleMinimizeBtn.addEventListener('click', function () {
+        var nextMode = getFocusBarMode() === 'auto' ? 'sticky' : 'auto';
+        applyFocusBarMode(nextMode, true);
+      });
+    }
+
+    if (el.cfgMinimize) {
+      el.cfgMinimize.addEventListener('change', function () {
+        applyFocusBarMode(el.cfgMinimize.checked ? 'auto' : 'sticky', true);
+      });
+    }
+
     registerServiceWorker(Audio);
     if (didMutateOnBoot) persist();
     renderAmbientControls();
     renderSettingsControls(Engine.getSnapshot(state, bootNow));
+    syncFocusBarModeUI();
     lastScrollY = readScrollY();
-    setFocusBarMode(lastScrollY >= SCROLL_MINIMIZE_Y, false);
+    setFocusBarMode(getFocusBarMode() === 'auto' && lastScrollY >= SCROLL_MINIMIZE_Y, false);
     var initialSnap = render(bootNow);
     updatePanelOffset();
     syncAudioAndWakeLock(initialSnap);

@@ -478,6 +478,56 @@ body {
   width: 100%;
 }
 
+/* Flush Sticky Top Mode: opaque solid edge-to-edge bar at top:0 with zero peeking content */
+.shell[data-focus-bar-mode="sticky"] .focus-bar-slot {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  width: calc(100% + max(16px, env(safe-area-inset-left)) + max(16px, env(safe-area-inset-right)));
+  margin-left: calc(-1 * max(16px, env(safe-area-inset-left)));
+  margin-right: calc(-1 * max(16px, env(safe-area-inset-right)));
+  background: var(--bg);
+}
+
+.shell[data-focus-bar-mode="sticky"] .top-panel {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  background: var(--bg);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.focus-bar-toggle-btn {
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--motion-micro) var(--ease-standard), border-color var(--motion-micro) var(--ease-standard);
+}
+
+.focus-bar-toggle-btn[aria-pressed="true"] {
+  border-color: var(--accent-active);
+  color: var(--accent-active);
+}
+
+.focus-bar-toggle-btn:focus-visible {
+  outline: 2px solid var(--accent-active);
+  outline-offset: 2px;
+}
+
 /* Single Morphing Focus Bar: rounded matte hero at top -> frosted floating capsule on scroll */
 .top-panel {
   position: relative;
