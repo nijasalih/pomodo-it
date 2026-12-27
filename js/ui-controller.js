@@ -7,13 +7,9 @@
 
   var RING_RADIUS = 76;
   var RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-  var FOCUS_BAR_ANIM_MS = 380;
-  var FOCUS_BAR_EASE = 'cubic-bezier(0.32, 1.18, 0.42, 1)';
-  var SPRING_MIN = { k: 340, c: 24 };
-  var SPRING_EXP = { k: 380, c: 32 };
-  var SPRING_JIGGLE = { k: 260, c: 18 };
-  var SPRING_POS_EPS = 0.08;
-  var SPRING_SCALE_EPS = 0.0012;
+  var FOCUS_BAR_MIN_MS = 320;
+  var FOCUS_BAR_EXP_MS = 260;
+  var FOCUS_BAR_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
   var SCROLL_MINIMIZE_Y = 120;
   var SCROLL_EXPAND_Y = 56;
 
@@ -172,16 +168,12 @@
     var lastNotifStatus = '';
     var lastAmbientStateKey = '';
     var barAnimTimer = null;
+    var barFallbackRaf = null;
+    var scrollRafId = null;
+    var activeBarAnim = null;
+    var heroResizeObserver = null;
+    var cachedHeroHeight = 0;
     var barMinimized = false;
-    var lastScrollY = 0;
-    var isFlipping = false;
-    var spring = {
-      tx: 0, ty: 0, sx: 1, sy: 1,
-      vtx: 0, vty: 0, vsx: 0, vsy: 0,
-      k: SPRING_MIN.k, c: SPRING_MIN.c,
-      rafId: null,
-      lastTs: 0
-    };
 
     var fileNoticeHtml = Audio.isFileProtocol()
       ? [
@@ -695,6 +687,7 @@
     function updatePanelOffset() {
       if (!el.shell || !el.shell.style || !el.shell.style.setProperty) return;
       el.shell.style.setProperty('--panel-offset', '16px');
+      if (!barMinimized) measureHeroHeight();
     }
 
     function prefersReducedMotion() {
@@ -709,10 +702,57 @@
       }
     }
 
+    function isDesktopDockViewport() {
+      try {
+        return Boolean(
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(min-width: 900px)').matches
+        );
+      } catch (_err) {
+        return false;
+      }
+    }
+
+    function measureHeroHeight() {
+      if (barMinimized || !el.topPanel) return cachedHeroHeight;
+      var h = 0;
+      if (typeof el.topPanel.offsetHeight === 'number' && el.topPanel.offsetHeight > 0) {
+        h = el.topPanel.offsetHeight;
+      } else if (typeof el.topPanel.getBoundingClientRect === 'function') {
+        var r = el.topPanel.getBoundingClientRect();
+        if (r && r.height > 0) h = r.height;
+      }
+      if (h > 0) cachedHeroHeight = Math.ceil(h);
+      return cachedHeroHeight;
+    }
+
     function clearBarAnimTimer() {
       if (barAnimTimer !== null) {
         window.clearTimeout(barAnimTimer);
         barAnimTimer = null;
+      }
+    }
+
+    function cancelBarFallbackRaf() {
+      if (barFallbackRaf !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(barFallbackRaf);
+      }
+      barFallbackRaf = null;
+    }
+
+    function cancelScrollRaf() {
+      if (scrollRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(scrollRafId);
+      }
+      scrollRafId = null;
+    }
+
+    function cancelActiveBarAnim() {
+      var prev = activeBarAnim;
+      activeBarAnim = null;
+      if (prev && typeof prev.cancel === 'function') {
+        try { prev.cancel(); } catch (_err) {}
       }
     }
 
@@ -727,149 +767,20 @@
       return 0;
     }
 
-    function stopSpringRaf() {
-      if (spring.rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
-        window.cancelAnimationFrame(spring.rafId);
-      }
-      spring.rafId = null;
-      spring.lastTs = 0;
-    }
-
-    function resetSpringState() {
-      spring.tx = 0;
-      spring.ty = 0;
-      spring.sx = 1;
-      spring.sy = 1;
-      spring.vtx = 0;
-      spring.vty = 0;
-      spring.vsx = 0;
-      spring.vsy = 0;
-      isFlipping = false;
-    }
-
     function clearBarFlip() {
-      stopSpringRaf();
-      resetSpringState();
+      clearBarAnimTimer();
+      cancelBarFallbackRaf();
+      cancelActiveBarAnim();
       if (el.shell && el.shell.removeAttribute) {
         el.shell.removeAttribute('data-bar-anim');
-        el.shell.removeAttribute('data-jiggle');
       }
       if (el.topPanel && el.topPanel.style) {
         el.topPanel.style.transition = '';
         el.topPanel.style.transform = '';
         el.topPanel.style.transformOrigin = '';
+        el.topPanel.style.opacity = '';
         el.topPanel.style.borderRadius = '';
       }
-    }
-
-    function applySpringTransform() {
-      if (!el.topPanel || !el.topPanel.style) return;
-      el.topPanel.style.transform =
-        'translate3d(' + spring.tx.toFixed(2) + 'px, ' + spring.ty.toFixed(2) + 'px, 0) ' +
-        'scale(' + Math.max(0.85, spring.sx).toFixed(4) + ', ' + Math.max(0.85, spring.sy).toFixed(4) + ')';
-    }
-
-    function clampNum(val, min, max) {
-      if (val < min) return min;
-      if (val > max) return max;
-      return val;
-    }
-
-    function stepSpring(ts) {
-      var nowTs = typeof ts === 'number' && isFinite(ts) ? ts : Date.now();
-      var dt = spring.lastTs > 0 ? clampNum((nowTs - spring.lastTs) / 1000, 0.001, 0.032) : 0.016;
-      spring.lastTs = nowTs;
-
-      var k = spring.k;
-      var c = spring.c;
-      spring.vtx += (-k * spring.tx - c * spring.vtx) * dt;
-      spring.vty += (-k * spring.ty - c * spring.vty) * dt;
-      spring.vsx += (-k * (spring.sx - 1) - c * spring.vsx) * dt;
-      spring.vsy += (-k * (spring.sy - 1) - c * spring.vsy) * dt;
-
-      spring.tx += spring.vtx * dt;
-      spring.ty += spring.vty * dt;
-      spring.sx += spring.vsx * dt;
-      spring.sy += spring.vsy * dt;
-
-      if (isFlipping) {
-        if (barMinimized && spring.ty > 10) {
-          spring.ty = 10;
-          if (spring.vty > 0) spring.vty = 0;
-        } else if (!barMinimized && spring.ty < -6) {
-          spring.ty = -6;
-          if (spring.vty < 0) spring.vty = 0;
-        }
-      } else if (barMinimized) {
-        spring.ty = clampNum(spring.ty, -12, 10);
-        spring.sx = clampNum(spring.sx, 0.92, 1.08);
-        spring.sy = clampNum(spring.sy, 0.92, 1.08);
-      }
-
-      var settled =
-        Math.abs(spring.tx) < SPRING_POS_EPS &&
-        Math.abs(spring.ty) < SPRING_POS_EPS &&
-        Math.abs(spring.sx - 1) < SPRING_SCALE_EPS &&
-        Math.abs(spring.sy - 1) < SPRING_SCALE_EPS &&
-        Math.abs(spring.vtx) < 0.8 &&
-        Math.abs(spring.vty) < 0.8 &&
-        Math.abs(spring.vsx) < 0.02 &&
-        Math.abs(spring.vsy) < 0.02;
-
-      if (settled) {
-        clearBarFlip();
-        if (!barMinimized && el.focusBarSlot && el.focusBarSlot.style) {
-          el.focusBarSlot.style.minHeight = '';
-        }
-        return;
-      }
-
-      applySpringTransform();
-      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-        spring.rafId = window.requestAnimationFrame(stepSpring);
-      } else {
-        spring.rafId = null;
-      }
-    }
-
-    function ensureSpringRunning() {
-      if (spring.rafId !== null) return;
-      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-        spring.lastTs = 0;
-        spring.rafId = window.requestAnimationFrame(stepSpring);
-      }
-    }
-
-    function triggerCapsuleJiggle(deltaY, isTap) {
-      if (!barMinimized || isFlipping || prefersReducedMotion() || !el.topPanel) return;
-      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
-
-      spring.k = SPRING_JIGGLE.k;
-      spring.c = SPRING_JIGGLE.c;
-
-      if (isTap) {
-        spring.vsx -= 1.3;
-        spring.vsy -= 1.3;
-      } else {
-        spring.vty = clampNum(spring.vty + clampNum(-deltaY * 3.8, -190, 190), -260, 260);
-        var jelly = clampNum(Math.abs(deltaY) * 0.014, 0, 0.95);
-        spring.vsy = clampNum(spring.vsy + jelly, -1.8, 1.8);
-        spring.vsx = clampNum(spring.vsx - jelly * 0.65, -1.4, 1.4);
-      }
-
-      if (el.shell) el.shell.setAttribute('data-jiggle', 'true');
-      el.topPanel.style.transformOrigin = 'center center';
-      ensureSpringRunning();
-    }
-
-    function readComputedRadius(node, fallback) {
-      try {
-        if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' && node) {
-          var r = window.getComputedStyle(node).borderRadius;
-          if (r) return r;
-        }
-      } catch (_err) {}
-      return fallback;
     }
 
     function syncRingRestoreA11y(minimized) {
@@ -887,101 +798,122 @@
       }
     }
 
-    function setFocusBarMode(minimized, animate, scrollDelta) {
+    function setFocusBarMode(minimized, animate) {
       var nextMinimized = Boolean(minimized);
-      var shouldAnimate = Boolean(animate && nextMinimized !== barMinimized && !prefersReducedMotion());
+      var stateChanged = nextMinimized !== barMinimized;
+      var shouldAnimate = Boolean(animate && stateChanged && !prefersReducedMotion());
       var panel = el.topPanel;
       var slot = el.focusBarSlot;
 
-      var firstRect = null;
-      var fromRadius = '0px';
-      if (shouldAnimate && panel && panel.getBoundingClientRect) {
-        firstRect = panel.getBoundingClientRect();
-        fromRadius = readComputedRadius(panel, '0px');
-      }
+      if (!stateChanged && animate) return;
 
-      if (nextMinimized && !barMinimized && slot && slot.style && panel && panel.getBoundingClientRect) {
-        var lockRect = firstRect || panel.getBoundingClientRect();
-        if (lockRect && lockRect.height > 0) {
-          slot.style.minHeight = Math.ceil(lockRect.height) + 'px';
+      // Lock layout slot height using cached hero height before leaving flow (prevents scroll jump).
+      if (nextMinimized && !barMinimized && slot && slot.style) {
+        var lockHeight = cachedHeroHeight > 0 ? cachedHeroHeight : measureHeroHeight();
+        if (lockHeight > 0) {
+          slot.style.minHeight = lockHeight + 'px';
         }
       }
 
-      var carryVtx = isFlipping || spring.rafId !== null ? spring.vtx * 0.35 : 0;
-      var carryVty = isFlipping || spring.rafId !== null ? spring.vty * 0.35 : 0;
-      var carryVsx = isFlipping || spring.rafId !== null ? spring.vsx * 0.35 : 0;
-      var carryVsy = isFlipping || spring.rafId !== null ? spring.vsy * 0.35 : 0;
-
-      clearBarAnimTimer();
-      stopSpringRaf();
+      clearBarFlip();
       barMinimized = nextMinimized;
       if (el.shell) {
         el.shell.setAttribute('data-focus-bar', nextMinimized ? 'minimized' : 'top');
-        if (el.shell.removeAttribute) el.shell.removeAttribute('data-jiggle');
       }
       syncRingRestoreA11y(nextMinimized);
 
-      if (!shouldAnimate || !panel || !firstRect || !panel.getBoundingClientRect) {
-        clearBarFlip();
-        if (!nextMinimized && slot && slot.style) slot.style.minHeight = '';
+      if (!shouldAnimate || !panel) {
+        if (!nextMinimized && slot && slot.style) {
+          slot.style.minHeight = '';
+          measureHeroHeight();
+        }
         return;
       }
 
-      // Clear previous inline transform before measuring destination rect (LAST).
-      panel.style.transition = 'none';
-      panel.style.transform = '';
-      panel.style.borderRadius = '';
-      var lastRect = panel.getBoundingClientRect();
-      var toRadius = readComputedRadius(panel, '0px');
+      var isDesktop = isDesktopDockViewport();
+      var fromTransform;
+      var fromOpacity;
+      var origin;
+      var durationMs;
 
-      var dx = firstRect.left - lastRect.left;
-      var dy = firstRect.top - lastRect.top;
-      var sx = lastRect.width > 0 ? firstRect.width / lastRect.width : 1;
-      var sy = lastRect.height > 0 ? firstRect.height / lastRect.height : 1;
+      if (nextMinimized) {
+        durationMs = FOCUS_BAR_MIN_MS;
+        fromOpacity = 0;
+        if (isDesktop) {
+          fromTransform = 'translate3d(24px, 0, 0) scale(0.94)';
+          origin = 'right center';
+        } else {
+          fromTransform = 'translate3d(0, 24px, 0) scale(0.92)';
+          origin = 'right bottom';
+        }
+      } else {
+        durationMs = FOCUS_BAR_EXP_MS;
+        fromOpacity = 0.65;
+        fromTransform = 'translate3d(0, -14px, 0) scale(0.975)';
+        origin = 'top center';
+      }
 
       if (el.shell) {
         el.shell.setAttribute('data-bar-anim', nextMinimized ? 'minimizing' : 'expanding');
       }
+      if (panel.style) {
+        panel.style.transformOrigin = origin;
+      }
 
-      var cfg = nextMinimized ? SPRING_MIN : SPRING_EXP;
-      var scrollImpulse = typeof scrollDelta === 'number' && isFinite(scrollDelta)
-        ? clampNum(-scrollDelta * 2.2, -160, 160)
-        : 0;
-      isFlipping = true;
-      spring.tx = dx;
-      spring.ty = dy;
-      spring.sx = sx;
-      spring.sy = sy;
-      spring.vtx = carryVtx;
-      spring.vty = carryVty + scrollImpulse;
-      spring.vsx = carryVsx;
-      spring.vsy = carryVsy;
-      spring.k = cfg.k;
-      spring.c = cfg.c;
+      // Preferred path: Web Animations API runs purely on the GPU compositor thread (zero main-thread jank).
+      if (typeof panel.animate === 'function') {
+        var anim = panel.animate(
+          [
+            { transform: fromTransform, opacity: fromOpacity },
+            { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 }
+          ],
+          {
+            duration: durationMs,
+            easing: FOCUS_BAR_EASE,
+            fill: 'none'
+          }
+        );
+        activeBarAnim = anim;
+        anim.onfinish = function () {
+          if (activeBarAnim !== anim) return;
+          activeBarAnim = null;
+          clearBarFlip();
+          if (!barMinimized && slot && slot.style) {
+            slot.style.minHeight = '';
+            measureHeroHeight();
+          }
+        };
+        anim.oncancel = function () {
+          if (activeBarAnim !== anim) return;
+          activeBarAnim = null;
+        };
+        return;
+      }
 
-      panel.style.transformOrigin = 'top left';
-      applySpringTransform();
-      panel.style.borderRadius = fromRadius;
+      // Fallback path: compositor-only CSS transition (transform + opacity only, never border-radius).
+      if (!panel.style) return;
+      panel.style.transition = 'transform ' + durationMs + 'ms ' + FOCUS_BAR_EASE + ', opacity ' + durationMs + 'ms ' + FOCUS_BAR_EASE;
+      panel.style.transform = fromTransform;
+      panel.style.opacity = String(fromOpacity);
 
-      // Force layout commit so border-radius/shadow/bg transition smoothly alongside the rAF spring.
-      void panel.offsetWidth;
-
-      var t = FOCUS_BAR_ANIM_MS + 'ms ' + FOCUS_BAR_EASE;
       var hasRaf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function';
       if (hasRaf) {
-        panel.style.transition = 'border-radius ' + t + ', box-shadow ' + t + ', background-color ' + t;
-        panel.style.borderRadius = toRadius;
-        ensureSpringRunning();
-      } else {
-        panel.style.transition = 'transform ' + t + ', border-radius ' + t + ', box-shadow ' + t + ', background-color ' + t;
-        panel.style.transform = '';
-        panel.style.borderRadius = toRadius;
-        barAnimTimer = window.setTimeout(function () {
-          barAnimTimer = null;
-          clearBarFlip();
-          if (!barMinimized && slot && slot.style) slot.style.minHeight = '';
-        }, FOCUS_BAR_ANIM_MS);
+        barFallbackRaf = window.requestAnimationFrame(function () {
+          barFallbackRaf = null;
+          if (!el.topPanel || !el.topPanel.style) return;
+          el.topPanel.style.transform = 'translate3d(0, 0, 0) scale(1)';
+          el.topPanel.style.opacity = '1';
+        });
       }
+
+      barAnimTimer = window.setTimeout(function () {
+        barAnimTimer = null;
+        clearBarFlip();
+        if (!barMinimized && slot && slot.style) {
+          slot.style.minHeight = '';
+          measureHeroHeight();
+        }
+      }, durationMs);
     }
 
     function scrollToTopIfMinimized() {
@@ -1029,28 +961,30 @@
       persist();
     }
 
-    function syncFocusBarToScroll(animate, deltaY) {
+    function syncFocusBarToScroll(animate) {
       if (getFocusBarMode() === 'sticky') {
-        if (barMinimized) setFocusBarMode(false, animate, deltaY);
+        if (barMinimized) setFocusBarMode(false, animate);
         return;
       }
       var y = readScrollY();
       if (!barMinimized && y >= SCROLL_MINIMIZE_Y) {
-        setFocusBarMode(true, animate, deltaY);
+        setFocusBarMode(true, animate);
       } else if (barMinimized && y <= SCROLL_EXPAND_Y) {
-        setFocusBarMode(false, animate, deltaY);
+        setFocusBarMode(false, animate);
       }
     }
 
     function onScroll() {
-      var y = readScrollY();
-      var deltaY = y - lastScrollY;
-      lastScrollY = y;
-      var wasMinimized = barMinimized;
-      syncFocusBarToScroll(true, deltaY);
-      if (wasMinimized && barMinimized && Math.abs(deltaY) > 1) {
-        triggerCapsuleJiggle(deltaY, false);
+      var hasRaf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function';
+      if (!hasRaf) {
+        syncFocusBarToScroll(true);
+        return;
       }
+      if (scrollRafId !== null) return;
+      scrollRafId = window.requestAnimationFrame(function () {
+        scrollRafId = null;
+        syncFocusBarToScroll(true);
+      });
     }
 
     function renderPresets(snap) {
@@ -1598,13 +1532,6 @@
     }
 
     // --- Event Bindings ---
-    function onPanelPointerDown() {
-      triggerCapsuleJiggle(0, true);
-    }
-
-    if (el.topPanel) {
-      el.topPanel.addEventListener('pointerdown', onPanelPointerDown);
-    }
     if (el.ringStage) {
       el.ringStage.addEventListener('click', scrollToTopIfMinimized);
       el.ringStage.addEventListener('keydown', function (ev) {
@@ -1951,14 +1878,26 @@
       });
     }
 
+    if (typeof ResizeObserver === 'function' && el.topPanel) {
+      try {
+        heroResizeObserver = new ResizeObserver(function () {
+          if (!barMinimized) measureHeroHeight();
+        });
+        heroResizeObserver.observe(el.topPanel);
+      } catch (_err) {
+        heroResizeObserver = null;
+      }
+    }
+
     registerServiceWorker(Audio);
     if (didMutateOnBoot) persist();
     renderAmbientControls();
     renderSettingsControls(Engine.getSnapshot(state, bootNow));
     syncFocusBarModeUI();
-    lastScrollY = readScrollY();
-    setFocusBarMode(getFocusBarMode() === 'auto' && lastScrollY >= SCROLL_MINIMIZE_Y, false);
+    var initialScrollY = readScrollY();
     var initialSnap = render(bootNow);
+    measureHeroHeight();
+    setFocusBarMode(getFocusBarMode() === 'auto' && initialScrollY >= SCROLL_MINIMIZE_Y, false);
     updatePanelOffset();
     syncAudioAndWakeLock(initialSnap);
     if (pendingBootEvents.length > 0) {
@@ -1973,12 +1912,15 @@
     }, 250);
 
     return function unmount() {
-      clearBarAnimTimer();
-      stopSpringRaf();
+      clearBarFlip();
+      cancelScrollRaf();
+      if (heroResizeObserver && typeof heroResizeObserver.disconnect === 'function') {
+        heroResizeObserver.disconnect();
+        heroResizeObserver = null;
+      }
       window.clearInterval(intervalId);
       guidedHandle.destroy();
       Audio.destroy();
-      if (el.topPanel) el.topPanel.removeEventListener('pointerdown', onPanelPointerDown);
       document.removeEventListener('keydown', onDocumentKeydown);
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
       window.removeEventListener('pageshow', onVisibilityOrFocus);

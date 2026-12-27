@@ -1,6 +1,7 @@
-/* Zero-dependency behavioral tests for single-component YouTube-style FLIP Focus Bar:
- * ONE `.top-panel` inside `.focus-bar-slot` morphs directly into the floating capsule on scroll
- * and morphs straight back at the top — zero duplicate mini-timer DOM, zero manual toggles.
+/* Zero-dependency behavioral tests for single-component compositor-only Focus Bar:
+ * ONE `.top-panel` inside `.focus-bar-slot` transitions smoothly into the floating capsule
+ * on scroll using uniform GPU transform + opacity (zero vertical stretching, zero layout thrash,
+ * zero scroll-jitter loops, zero duplicate mini-timer DOM).
  * Runs in Node.js (`node pomodo-it/tests/focus-bar-layout.test.js`) and in browsers via `test-runner.html`.
  */
 (function (root) {
@@ -18,11 +19,24 @@
     }
   }
 
+  function assertUniformScale(transformStr, msg) {
+    if (!transformStr) return;
+    var re = /scale\(\s*([^,)]+)(?:\s*,\s*([^)]+))?\s*\)/g;
+    var m;
+    while ((m = re.exec(transformStr)) !== null) {
+      var sx = parseFloat(m[1]);
+      var sy = m[2] !== undefined ? parseFloat(m[2]) : sx;
+      assert(Math.abs(sx - sy) < 0.0001, (msg || 'scale must be uniform') + ' — got scale(' + sx + ', ' + sy + ')');
+      assert(sx >= 0.85 && sx <= 1.05, (msg || 'scale must stay subtle') + ' — got scale(' + sx + ')');
+    }
+  }
+
   function createStubEl(tag) {
     var listeners = {};
     var attrs = {};
     var styles = {};
     var rectFn = function () { return { height: 220, width: 360, top: 0, left: 0 }; };
+    var animations = [];
     var el = {
       tagName: String(tag || 'DIV').toUpperCase(),
       value: '',
@@ -41,6 +55,8 @@
         transform: '',
         transformOrigin: '',
         transition: '',
+        opacity: '',
+        willChange: '',
         borderRadius: '',
         setProperty: function (k, v) { styles[k] = String(v); },
         getPropertyValue: function (k) { return styles[k] || ''; }
@@ -75,6 +91,31 @@
       focus: function () {},
       blur: function () {},
       _setRectFn: function (fn) { rectFn = fn; },
+      _getAnimations: function () { return animations; },
+      _enableWaapi: function () {
+        el.animate = function (keyframes, options) {
+          var anim = {
+            keyframes: keyframes,
+            options: options || {},
+            cancelled: false,
+            finished: false,
+            onfinish: null,
+            oncancel: null,
+            cancel: function () {
+              if (this.cancelled || this.finished) return;
+              this.cancelled = true;
+              if (typeof this.oncancel === 'function') this.oncancel();
+            },
+            finish: function () {
+              if (this.cancelled || this.finished) return;
+              this.finished = true;
+              if (typeof this.onfinish === 'function') this.onfinish();
+            }
+          };
+          animations.push(anim);
+          return anim;
+        };
+      },
       getBoundingClientRect: function () { return rectFn(); },
       querySelector: function () { return null; },
       querySelectorAll: function () { return []; }
@@ -126,6 +167,7 @@
     var nextTimerId = 1;
     var pendingTimers = {};
     var reducedMotion = Boolean(opts.reducedMotion);
+    var desktopDock = Boolean(opts.desktopDock);
     var scrollY = typeof opts.scrollY === 'number' ? opts.scrollY : 0;
     var winListeners = {};
     var rafQueue = {};
@@ -172,7 +214,12 @@
       }
     };
     var fakeMatchMedia = function (q) {
-      return { matches: Boolean(reducedMotion && q === '(prefers-reduced-motion: reduce)') };
+      return {
+        matches: Boolean(
+          (reducedMotion && q === '(prefers-reduced-motion: reduce)') ||
+          (desktopDock && q === '(min-width: 900px)')
+        )
+      };
     };
     var fakeScrollTo = function (arg, y) {
       calls.scrollTo.push(typeof arg === 'object' ? arg : { top: y });
@@ -279,6 +326,9 @@
       mountEl.querySelector = function (sel) {
         if (!queryCache[sel]) {
           queryCache[sel] = createStubEl('div');
+          if (sel === '.top-panel' && opts.useWaapi) {
+            queryCache[sel]._enableWaapi();
+          }
           elMap[sel] = queryCache[sel];
         }
         return queryCache[sel];
@@ -402,7 +452,7 @@
     });
   });
 
-  test('scroll morphs the same top-panel with FLIP transition, preserves slot height, and reverses cleanly with hysteresis', function () {
+  test('scroll transitions the same top-panel with uniform compositor transform + opacity (no border-radius thrash or stretching)', function () {
     var Store = isNode ? require('../js/store-repository.js') : root.PomodoIt.StoreRepository;
     withUiHarness({ data: Store.createDefaultData(), scrollY: 0 }, function (h) {
       var shell = h.q('.shell');
@@ -427,35 +477,93 @@
       h.scrollToY(90);
       assertEq(shell.getAttribute('data-focus-bar'), 'top', 'stays full before 120px');
 
-      // Scroll past 120px -> FLIP morphs same panel into capsule
+      // Scroll past 120px -> smooth uniform entrance on same panel
       h.scrollToY(140);
       assertEq(shell.getAttribute('data-focus-bar'), 'minimized', 'switches same panel to minimized');
-      assertEq(shell.getAttribute('data-bar-anim'), 'minimizing', 'marks active morph');
+      assertEq(shell.getAttribute('data-bar-anim'), 'minimizing', 'marks active transition');
       assertEq(slot.style.minHeight, '220px', 'preserves layout slot height to prevent scroll jump');
       assert(panel.style.transition.indexOf('transform') !== -1, 'animates transform on same component');
-      assert(panel.style.transition.indexOf('border-radius') !== -1, 'morphs border-radius on same component');
+      assert(panel.style.transition.indexOf('opacity') !== -1, 'animates opacity on same component');
+      assertEq(panel.style.transition.indexOf('border-radius'), -1, 'never animates border-radius on main thread');
+      assertEq(panel.style.borderRadius, '', 'never sets inline border-radius');
+      assertUniformScale(panel.style.transform, 'minimize fallback scale must be uniform');
       assertEq(ring.getAttribute('role'), 'button', 'ring acts as scroll-to-top trigger while minimized');
 
       h.flushTimeouts();
-      assertEq(shell.getAttribute('data-bar-anim'), null, 'clears morph state after completion');
+      assertEq(shell.getAttribute('data-bar-anim'), null, 'clears animation state after completion');
       assertEq(panel.style.transition, '', 'clears inline transition after settle');
       assertEq(panel.style.transform, '', 'clears inline transform after settle');
-      assertEq(panel.style.borderRadius, '', 'clears inline border-radius after settle');
+      assertEq(panel.style.opacity, '', 'clears inline opacity after settle');
 
       // Hysteresis dead-band scrolling upward
       h.scrollToY(90);
       assertEq(shell.getAttribute('data-focus-bar'), 'minimized', 'stays minimized inside dead-band');
 
-      // Back near top -> reverse FLIP morph on same panel
+      // Back near top -> smooth uniform expand on same panel
       h.scrollToY(24);
       assertEq(shell.getAttribute('data-focus-bar'), 'top', 'switches same panel back to full');
-      assertEq(shell.getAttribute('data-bar-anim'), 'expanding', 'marks active reverse morph');
-      assert(panel.style.transition.indexOf('transform') !== -1, 'animates reverse transform');
+      assertEq(shell.getAttribute('data-bar-anim'), 'expanding', 'marks active expand transition');
+      assert(panel.style.transition.indexOf('transform') !== -1, 'animates expand transform');
+      assertEq(panel.style.transition.indexOf('border-radius'), -1, 'expand never animates border-radius');
+      assertUniformScale(panel.style.transform, 'expand fallback scale must be uniform');
       assertEq(ring.getAttribute('role'), null, 'ring no longer button when full');
 
       h.flushTimeouts();
-      assertEq(shell.getAttribute('data-bar-anim'), null, 'clears reverse morph state');
+      assertEq(shell.getAttribute('data-bar-anim'), null, 'clears expand animation state');
       assertEq(slot.style.minHeight, '', 'releases slot min-height once back at top');
+    });
+  });
+
+  test('WAAPI compositor transition uses uniform scale + opacity only, adapts for desktop side-dock, and cancels cleanly on reversal', function () {
+    var Store = isNode ? require('../js/store-repository.js') : root.PomodoIt.StoreRepository;
+    withUiHarness({ data: Store.createDefaultData(), scrollY: 0, useWaapi: true }, function (h) {
+      var shell = h.q('.shell');
+      var panel = h.q('.top-panel');
+      if (typeof panel._getAnimations !== 'function') return;
+
+      h.scrollToY(160);
+      var anims = panel._getAnimations();
+      assertEq(anims.length, 1, 'starts one WAAPI animation on minimize');
+      var minAnim = anims[0];
+      assertEq(shell.getAttribute('data-bar-anim'), 'minimizing', 'sets minimizing attr');
+      assertEq(minAnim.keyframes.length, 2, 'two clean compositor keyframes');
+      minAnim.keyframes.forEach(function (kf) {
+        assert(!Object.prototype.hasOwnProperty.call(kf, 'borderRadius'), 'WAAPI never animates borderRadius');
+        assert(!Object.prototype.hasOwnProperty.call(kf, 'width'), 'WAAPI never animates width');
+        assert(!Object.prototype.hasOwnProperty.call(kf, 'height'), 'WAAPI never animates height');
+        assertUniformScale(kf.transform, 'WAAPI minimize keyframe must not stretch');
+      });
+      assertEq(minAnim.options.easing, 'cubic-bezier(0.22, 1, 0.36, 1)', 'uses smooth deceleration curve');
+      assertEq(h.pendingTimeoutCount(), 0, 'no fallback timeout needed when WAAPI is active');
+      assertEq(panel.style.transformOrigin, 'right bottom', 'mobile capsule scales from bottom-right anchor');
+
+      // Rapid scroll reversal cancels the in-flight animation before starting expand
+      h.scrollToY(0);
+      assertEq(minAnim.cancelled, true, 'cancels in-flight minimize animation');
+      assertEq(anims.length, 2, 'launches expand WAAPI animation');
+      var expAnim = anims[1];
+      assertEq(shell.getAttribute('data-bar-anim'), 'expanding', 'sets expanding attr');
+      assertEq(panel.style.transformOrigin, 'top center', 'expanded hero anchors at top center');
+      expAnim.keyframes.forEach(function (kf) {
+        assertUniformScale(kf.transform, 'WAAPI expand keyframe must not stretch');
+      });
+
+      expAnim.finish();
+      assertEq(shell.getAttribute('data-bar-anim'), null, 'clears attr when WAAPI finishes');
+      assertEq(panel.style.transformOrigin, '', 'clears transformOrigin when WAAPI finishes');
+      assertEq(h.q('[data-focus-bar-slot]').style.minHeight, '', 'releases slot min-height when expand finishes');
+    });
+
+    // Desktop >= 900px side-dock slides in from the right edge
+    withUiHarness({ data: Store.createDefaultData(), scrollY: 0, useWaapi: true, desktopDock: true }, function (h) {
+      var panel = h.q('.top-panel');
+      if (typeof panel._getAnimations !== 'function') return;
+      h.scrollToY(160);
+      var anims = panel._getAnimations();
+      assertEq(anims.length, 1, 'starts desktop side-dock WAAPI animation');
+      assertEq(panel.style.transformOrigin, 'right center', 'desktop dock anchors at right center');
+      assert(anims[0].keyframes[0].transform.indexOf('translate3d(24px, 0, 0)') !== -1, 'desktop dock glides in from right');
+      assertUniformScale(anims[0].keyframes[0].transform, 'desktop dock scale must be uniform');
     });
   });
 
@@ -472,22 +580,25 @@
       assertEq(h.calls.scrollTo[0].behavior, 'smooth', 'smooth scroll by default');
     });
 
-    withUiHarness({ data: Store.createDefaultData(), scrollY: 200, reducedMotion: true }, function (h) {
+    withUiHarness({ data: Store.createDefaultData(), scrollY: 200, reducedMotion: true, useWaapi: true }, function (h) {
       assertEq(h.q('.shell').getAttribute('data-bar-anim'), null, 'no animation on boot under reduced motion');
       h.click('.ring-stage');
       assertEq(h.calls.scrollTo[0].behavior, 'auto', 'auto scroll under reduced motion');
 
       h.scrollToY(0);
-      assertEq(h.q('.shell').getAttribute('data-bar-anim'), null, 'skips reverse morph under reduced motion');
+      assertEq(h.q('.shell').getAttribute('data-bar-anim'), null, 'skips reverse transition under reduced motion');
       assertEq(h.pendingTimeoutCount(), 0, 'no timeout scheduled under reduced motion');
+      if (typeof h.q('.top-panel')._getAnimations === 'function') {
+        assertEq(h.q('.top-panel')._getAnimations().length, 0, 'no WAAPI animation under reduced motion');
+      }
     });
   });
 
-  test('rapid scroll reversal cancels prior morph timer cleanly', function () {
+  test('rapid scroll reversal cancels prior fallback timer cleanly', function () {
     var Store = isNode ? require('../js/store-repository.js') : root.PomodoIt.StoreRepository;
     withUiHarness({ data: Store.createDefaultData(), scrollY: 0 }, function (h) {
       h.scrollToY(180);
-      assertEq(h.q('.shell').getAttribute('data-bar-anim'), 'minimizing', 'starts minimizing morph');
+      assertEq(h.q('.shell').getAttribute('data-bar-anim'), 'minimizing', 'starts minimizing transition');
       h.scrollToY(0);
       assertEq(h.q('.shell').getAttribute('data-bar-anim'), 'expanding', 'immediately redirects to expanding');
       assertEq(h.pendingTimeoutCount(), 1, 'cancels prior minimize timeout');
@@ -500,49 +611,41 @@
     });
   });
 
-  test('60fps spring settles cleanly, reacts with jiggle on scroll/tap, and halts rAF at rest', function () {
+  test('scroll events are coalesced with rAF and never trigger jitter loops while minimized', function () {
     var Store = isNode ? require('../js/store-repository.js') : root.PomodoIt.StoreRepository;
-    withUiHarness({ data: Store.createDefaultData(), scrollY: 0, useRaf: true }, function (h) {
+    withUiHarness({ data: Store.createDefaultData(), scrollY: 0, useRaf: true, useWaapi: true }, function (h) {
       var shell = h.q('.shell');
       var panel = h.q('.top-panel');
-      if (typeof panel._setRectFn === 'function') {
-        panel._setRectFn(function () {
-          return shell.getAttribute('data-focus-bar') === 'minimized'
-            ? { left: 140, top: 680, width: 220, height: 54 }
-            : { left: 0, top: 0, width: 360, height: 220 };
-        });
+
+      // Rapid scroll events before next frame coalesce into a single rAF callback
+      h.scrollToY(80);
+      h.scrollToY(150);
+      h.scrollToY(200);
+      assertEq(h.pendingRafCount(), 1, 'coalesces multiple scroll events into 1 rAF');
+      h.stepRafFrames(1);
+      assertEq(shell.getAttribute('data-focus-bar'), 'minimized', 'minimizes once on next frame');
+      assertEq(h.pendingRafCount(), 0, 'zero ongoing rAF loop after scroll check');
+
+      if (typeof panel._getAnimations === 'function') {
+        assertEq(panel._getAnimations().length, 1, 'one clean WAAPI entrance');
+        panel._getAnimations()[0].finish();
       }
 
-      h.scrollToY(160);
-      assertEq(shell.getAttribute('data-bar-anim'), 'minimizing', 'launches minimizing spring');
-      assertEq(h.pendingRafCount(), 1, 'schedules 60fps rAF frame');
-      assert(panel.style.transform.indexOf('translate3d(') !== -1, 'applies GPU translate3d transform');
-
-      h.stepRafFrames(120);
-      assertEq(h.pendingRafCount(), 0, 'rAF loop halts at rest (0% idle CPU)');
-      assertEq(shell.getAttribute('data-bar-anim'), null, 'clears minimizing attr after spring settles');
-      assertEq(panel.style.transform, '', 'clears inline transform after spring settles');
-
-      // Scroll impulse while resting in capsule triggers reactive jiggle without leaving capsule mode
-      h.scrollToY(240);
-      assertEq(shell.getAttribute('data-focus-bar'), 'minimized', 'remains minimized');
-      assertEq(shell.getAttribute('data-jiggle'), 'true', 'marks reactive scroll jiggle');
-      assertEq(h.pendingRafCount(), 1, 'starts reactive jiggle spring');
-      h.stepRafFrames(100);
-      assertEq(h.pendingRafCount(), 0, 'jiggle spring halts at rest');
-      assertEq(shell.getAttribute('data-jiggle'), null, 'clears jiggle attr at rest');
-
-      // Tap impulse triggers crisp squash-and-rebound
-      h.pointerDown('.top-panel');
-      assertEq(shell.getAttribute('data-jiggle'), 'true', 'tap triggers reactive capsule jiggle');
-      h.stepRafFrames(100);
-      assertEq(h.pendingRafCount(), 0, 'tap jiggle settles cleanly');
-    });
-
-    withUiHarness({ data: Store.createDefaultData(), scrollY: 160, useRaf: true, reducedMotion: true }, function (h) {
+      // Scrolling further while already minimized must NOT start any jiggle loop or re-animate
       h.scrollToY(260);
-      assertEq(h.q('.shell').getAttribute('data-jiggle'), null, 'no scroll jiggle under reduced motion');
-      assertEq(h.pendingRafCount(), 0, 'no rAF scheduled under reduced motion');
+      h.scrollToY(320);
+      h.stepRafFrames(2);
+      assertEq(shell.getAttribute('data-focus-bar'), 'minimized', 'remains minimized');
+      assertEq(shell.getAttribute('data-jiggle'), null, 'never triggers scroll jitter attribute');
+      assertEq(h.pendingRafCount(), 0, 'zero idle CPU / zero rAF jiggle loop');
+      if (typeof panel._getAnimations === 'function') {
+        assertEq(panel._getAnimations().length, 1, 'does not re-animate while already minimized');
+      }
+
+      // Pointerdown never triggers JS rAF jiggle loop either (CSS :active handles press feedback)
+      h.pointerDown('.top-panel');
+      assertEq(shell.getAttribute('data-jiggle'), null, 'tap never triggers JS jiggle attribute');
+      assertEq(h.pendingRafCount(), 0, 'tap never spawns JS rAF loop');
     });
   });
 
