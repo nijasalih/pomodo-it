@@ -83,7 +83,74 @@
     return { currentStreak: current, bestStreak: best };
   }
 
-  function computeSummary(sessionLogs, interruptionLogs, goalMinutes, todayKey) {
+  function computeWellnessSummary(hydrationLogs, wellnessLogs, effectiveToday) {
+    var hLogs = Array.isArray(hydrationLogs) ? hydrationLogs : [];
+    var wLogs = Array.isArray(wellnessLogs) ? wellnessLogs : [];
+    var todayHydrationYes = 0;
+    var todayHydrationSnoozed = 0;
+    var todayHydrationSkipped = 0;
+    var lastHydrationAtMs = null;
+    var todayEyeRests = 0;
+    var todayStretches = 0;
+    var todayBreathings = 0;
+
+    for (var i = 0; i < hLogs.length; i++) {
+      var h = hLogs[i];
+      if (!h || typeof h !== 'object') continue;
+      var hKey = typeof h.dayKey === 'string' && parseDayKey(h.dayKey)
+        ? h.dayKey
+        : (typeof h.atMs === 'number' && isFinite(h.atMs) ? formatDayKey(h.atMs) : null);
+      if (hKey !== effectiveToday) continue;
+      if (h.response === 'yes') {
+        todayHydrationYes += 1;
+        if (typeof h.atMs === 'number' && isFinite(h.atMs)) {
+          if (lastHydrationAtMs === null || h.atMs > lastHydrationAtMs) lastHydrationAtMs = h.atMs;
+        }
+      } else if (h.response === 'snooze') {
+        todayHydrationSnoozed += 1;
+      } else if (h.response === 'skip') {
+        todayHydrationSkipped += 1;
+      }
+    }
+
+    for (var j = 0; j < wLogs.length; j++) {
+      var w = wLogs[j];
+      if (!w || typeof w !== 'object') continue;
+      var wKey = typeof w.dayKey === 'string' && parseDayKey(w.dayKey)
+        ? w.dayKey
+        : (typeof w.atMs === 'number' && isFinite(w.atMs) ? formatDayKey(w.atMs) : null);
+      if (wKey !== effectiveToday || w.response !== 'done') continue;
+      if (w.kind === 'eye_rest') todayEyeRests += 1;
+      else if (w.kind === 'stretch') todayStretches += 1;
+      else if (w.kind === 'breathing') todayBreathings += 1;
+    }
+
+    var recentHydrationLogs = hLogs
+      .filter(function (x) { return x && typeof x === 'object'; })
+      .slice()
+      .sort(function (a, b) { return (b.atMs || 0) - (a.atMs || 0); })
+      .slice(0, 10);
+
+    var recentWellnessLogs = wLogs
+      .filter(function (x) { return x && typeof x === 'object'; })
+      .slice()
+      .sort(function (a, b) { return (b.atMs || 0) - (a.atMs || 0); })
+      .slice(0, 10);
+
+    return {
+      todayHydrationYes: todayHydrationYes,
+      todayHydrationSnoozed: todayHydrationSnoozed,
+      todayHydrationSkipped: todayHydrationSkipped,
+      lastHydrationAtMs: lastHydrationAtMs,
+      todayEyeRests: todayEyeRests,
+      todayStretches: todayStretches,
+      todayBreathings: todayBreathings,
+      recentHydrationLogs: recentHydrationLogs,
+      recentWellnessLogs: recentWellnessLogs
+    };
+  }
+
+  function computeSummary(sessionLogs, interruptionLogs, goalMinutes, todayKey, hydrationLogs, wellnessLogs) {
     var sessions = Array.isArray(sessionLogs) ? sessionLogs : [];
     var interruptions = Array.isArray(interruptionLogs) ? interruptionLogs : [];
     var effectiveToday = typeof todayKey === 'string' && parseDayKey(todayKey)
@@ -218,6 +285,8 @@
       ? 100
       : Math.min(99, Math.floor((todayFocusSeconds / goalSeconds) * 100));
 
+    var wellness = computeWellnessSummary(hydrationLogs, wellnessLogs, effectiveToday);
+
     return {
       todayKey: effectiveToday,
       goalMinutes: safeGoalMin,
@@ -237,7 +306,8 @@
       heatmap: heatmap,
       tags: tags,
       recentSessions: recentSessions,
-      recentInterruptions: recentInterruptions
+      recentInterruptions: recentInterruptions,
+      wellness: wellness
     };
   }
 

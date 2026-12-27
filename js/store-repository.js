@@ -64,6 +64,36 @@
     return Boolean(val && typeof val === 'object' && !Array.isArray(val));
   }
 
+  var MAX_LOG_ENTRIES = 200;
+
+  function createDefaultReminders() {
+    return {
+      hydrationEnabled: true,
+      hydrationIntervalMin: 15,
+      eyeStrainEnabled: true,
+      eyeStrainIntervalMin: 20,
+      breakExerciseEnabled: true,
+      taskNudgeEnabled: true,
+      ambientNudgeEnabled: true,
+      snoozeMin: 5
+    };
+  }
+
+  function sanitizeReminders(raw) {
+    var d = createDefaultReminders();
+    if (!isPlainObject(raw)) return d;
+    return {
+      hydrationEnabled: typeof raw.hydrationEnabled === 'boolean' ? raw.hydrationEnabled : d.hydrationEnabled,
+      hydrationIntervalMin: clampInt(raw.hydrationIntervalMin, 5, 120, d.hydrationIntervalMin),
+      eyeStrainEnabled: typeof raw.eyeStrainEnabled === 'boolean' ? raw.eyeStrainEnabled : d.eyeStrainEnabled,
+      eyeStrainIntervalMin: clampInt(raw.eyeStrainIntervalMin, 5, 120, d.eyeStrainIntervalMin),
+      breakExerciseEnabled: typeof raw.breakExerciseEnabled === 'boolean' ? raw.breakExerciseEnabled : d.breakExerciseEnabled,
+      taskNudgeEnabled: typeof raw.taskNudgeEnabled === 'boolean' ? raw.taskNudgeEnabled : d.taskNudgeEnabled,
+      ambientNudgeEnabled: typeof raw.ambientNudgeEnabled === 'boolean' ? raw.ambientNudgeEnabled : d.ambientNudgeEnabled,
+      snoozeMin: clampInt(raw.snoozeMin, 1, 30, d.snoozeMin)
+    };
+  }
+
   function createDefaultSettings() {
     return {
       presetId: 'classic',
@@ -81,7 +111,8 @@
       ambientKind: 'off',
       ambientVolume: 0.35,
       autoPauseAmbientOnBreak: true,
-      focusBarMode: 'auto'
+      focusBarMode: 'auto',
+      reminders: createDefaultReminders()
     };
   }
 
@@ -127,7 +158,8 @@
       autoPauseAmbientOnBreak: typeof raw.autoPauseAmbientOnBreak === 'boolean'
         ? raw.autoPauseAmbientOnBreak
         : defaults.autoPauseAmbientOnBreak,
-      focusBarMode: focusBarMode
+      focusBarMode: focusBarMode,
+      reminders: sanitizeReminders(raw.reminders)
     };
   }
 
@@ -172,9 +204,13 @@
     return trimmed ? trimmed : null;
   }
 
-  function sanitizeObjectArray(raw) {
+  function sanitizeObjectArray(raw, maxLen) {
     if (!Array.isArray(raw)) return [];
-    return raw.filter(isPlainObject);
+    var filtered = raw.filter(isPlainObject);
+    if (typeof maxLen === 'number' && maxLen > 0 && filtered.length > maxLen) {
+      return filtered.slice(filtered.length - maxLen);
+    }
+    return filtered;
   }
 
   function createDefaultData(todayKey) {
@@ -184,6 +220,8 @@
       tasks: [],
       activeTaskId: null,
       hydration: { dayKey: todayKey || getLocalTodayKey(), cups: 0 },
+      hydrationLogs: [],
+      wellnessLogs: [],
       interruptionLogs: [],
       timer: null,
       sessionLogs: []
@@ -199,6 +237,8 @@
       tasks: sanitizeTasks(parsed.tasks),
       activeTaskId: sanitizeActiveTaskId(parsed.activeTaskId),
       hydration: sanitizeHydration(parsed.hydration, key),
+      hydrationLogs: sanitizeObjectArray(parsed.hydrationLogs, MAX_LOG_ENTRIES),
+      wellnessLogs: sanitizeObjectArray(parsed.wellnessLogs, MAX_LOG_ENTRIES),
       interruptionLogs: sanitizeObjectArray(parsed.interruptionLogs),
       timer: isPlainObject(parsed.timer) ? parsed.timer : null,
       sessionLogs: sanitizeObjectArray(parsed.sessionLogs)

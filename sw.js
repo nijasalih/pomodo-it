@@ -3,7 +3,7 @@
  */
 'use strict';
 
-var CACHE_NAME = 'pomodo-it-cache-v4';
+var CACHE_NAME = 'pomodo-it-cache-v5';
 var APP_SHELL = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ var APP_SHELL = [
   './js/alert-audio-service.js',
   './js/guided-break.js',
   './js/analytics-aggregator.js',
+  './js/prompt-engine.js',
   './js/ui-controller.js',
   './icons/icon.svg',
   './icons/icon-192.png',

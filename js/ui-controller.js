@@ -62,8 +62,32 @@
       path = '<path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>';
     } else if (name === 'close') {
       path = '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>';
+    } else if (name === 'timer') {
+      path = '<circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2.5 2"></path><path d="M9 2h6"></path>';
+    } else if (name === 'tasks') {
+      path = '<path d="M9 6h11"></path><path d="M9 12h11"></path><path d="M9 18h11"></path><polyline points="4 6 5 7 7 5"></polyline><polyline points="4 12 5 13 7 11"></polyline><polyline points="4 18 5 19 7 17"></polyline>';
+    } else if (name === 'stats') {
+      path = '<line x1="6" y1="20" x2="6" y2="14"></line><line x1="12" y1="20" x2="12" y2="8"></line><line x1="18" y1="20" x2="18" y2="4"></line>';
+    } else if (name === 'settings') {
+      path = '<circle cx="12" cy="12" r="3"></circle><path d="M12 2v3"></path><path d="M12 19v3"></path><path d="M4.9 4.9l2.1 2.1"></path><path d="M17 17l2.1 2.1"></path><path d="M2 12h3"></path><path d="M19 12h3"></path><path d="M4.9 19.1L7 17"></path><path d="M17 7l2.1-2.1"></path>';
+    } else if (name === 'sound') {
+      path = '<path d="M11 5L6 9H3v6h3l5 4V5z"></path><path d="M15.5 8.5a5 5 0 0 1 0 7"></path><path d="M19 5a10 10 0 0 1 0 14"></path>';
+    } else if (name === 'wellness') {
+      path = '<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"></path>';
+    } else if (name === 'eye') {
+      path = '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"></path><circle cx="12" cy="12" r="2.5"></circle>';
+    } else if (name === 'stretch') {
+      path = '<circle cx="12" cy="5" r="2"></circle><path d="M5 10l7 2 7-2"></path><path d="M12 12v4l-3 5"></path><path d="M12 16l3 5"></path>';
+    } else if (name === 'sparkle') {
+      path = '<path d="M12 3l2 5.5L19.5 11 14 13l-2 5.5L10 13l-5.5-2L10 8.5z"></path>';
     }
     return '<svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true">' + path + '</svg>';
+  }
+
+  function formatShortTime(tsMs) {
+    if (typeof tsMs !== 'number' || !isFinite(tsMs)) return '';
+    var d = new Date(tsMs);
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
 
   function makeId() {
@@ -111,6 +135,19 @@
     var Audio = root.PomodoIt.AlertAudioService;
     var Guided = root.PomodoIt.GuidedBreak;
     var Analytics = root.PomodoIt.AnalyticsAggregator;
+    var Prompt = root.PomodoIt.PromptEngine || null;
+
+    var VALID_PAGES = { focus: true, tasks: true, stats: true, settings: true };
+    function parseHash(hash) {
+      if (Prompt && typeof Prompt.parsePageFromHash === 'function') {
+        return Prompt.parsePageFromHash(hash);
+      }
+      var cleaned = String(hash || '').replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+      if (cleaned === 'sec-tasks') return 'tasks';
+      if (cleaned === 'sec-stats') return 'stats';
+      if (cleaned === 'sec-settings') return 'settings';
+      return Object.prototype.hasOwnProperty.call(VALID_PAGES, cleaned) ? cleaned : 'focus';
+    }
 
     var bootNow = Date.now();
     var todayKey = Engine.formatDayKey(bootNow);
@@ -147,7 +184,24 @@
 
     data.settings.palette = applyPalette(data.settings.palette);
 
+    if (!data.settings.reminders && Prompt && typeof Prompt.createDefaultReminderSettings === 'function') {
+      data.settings.reminders = Prompt.createDefaultReminderSettings();
+    }
+    if (!Array.isArray(data.hydrationLogs)) data.hydrationLogs = [];
+    if (!Array.isArray(data.wellnessLogs)) data.wellnessLogs = [];
+
     var breakCounter = 0;
+    var sessionSeq = 0;
+    var activeSessionPhase = state.phase;
+    var activeSessionWasIdle = state.phaseStatus === 'idle';
+    var promptState = Prompt ? Prompt.createState(todayKey) : null;
+    var currentRenderedPromptId = null;
+    var promptEyeStartedAtMs = null;
+    var promptEyeIntervalId = null;
+    var promptEyeDone = false;
+    var currentPage = parseHash(typeof window !== 'undefined' && window.location ? window.location.hash : '');
+    var openSheet = null; // null | 'ambient' | 'wellness'
+    var sheetTriggerEl = null;
     var editingTaskId = null;
     var selectedCancelReason = CANCEL_REASONS[0];
     var cancelModalOpen = false;
@@ -185,7 +239,7 @@
       : '';
 
     rootEl.innerHTML = [
-      '<main class="shell" data-phase="focus" data-status="idle" data-alarm="false" data-focus-bar="top" data-focus-bar-mode="auto">',
+      '<main class="shell" data-phase="focus" data-status="idle" data-alarm="false" data-focus-bar="top" data-focus-bar-mode="auto" data-page="focus">',
       fileNoticeHtml,
       '  <div class="caveat-banner" data-storage-warning role="alert" hidden>',
       '    <span><strong>Storage full or blocked:</strong> Changes could not be saved locally. Free browser storage or allow site data so sessions are not lost.</span>',
@@ -218,10 +272,10 @@
       '        </div>',
       '      </div>',
       '      <div class="ring-side">',
-      '        <div class="active-task-pill">',
+      '        <button type="button" class="active-task-pill active-task-btn" data-jump-tasks aria-label="View or change active task">',
       '          <span class="active-task-label">Active Task</span>',
       '          <span class="active-task-name" data-active-task-name>No task selected</span>',
-      '        </div>',
+      '        </button>',
       '        <div class="quick-mini-controls" data-mini-controls></div>',
       '      </div>',
       '    </div>',
@@ -232,18 +286,16 @@
       '      <span class="stat-item"><strong data-strip-goal>0%</strong> goal</span>',
       '      <span class="stat-item"><strong data-strip-streak>0d</strong> streak</span>',
       '    </div>',
-      '    <nav class="jump-bar" aria-label="Jump to section">',
-      '      <a class="jump-pill" href="#sec-tasks">Tasks</a>',
-      '      <a class="jump-pill" href="#sec-break">Break</a>',
-      '      <a class="jump-pill" href="#sec-stats">Stats</a>',
-      '      <a class="jump-pill" href="#sec-settings">Settings</a>',
-      '    </nav>',
+      '    <div class="focus-launchers" role="group" aria-label="Quick tools">',
+      '      <button type="button" class="launcher-pill" data-open-ambient>' + iconSvg('sound') + '<span>Sound</span><span class="launcher-val" data-launcher-sound>Off</span></button>',
+      '      <button type="button" class="launcher-pill" data-open-wellness>' + iconSvg('wellness') + '<span>Wellness</span><span class="launcher-val" data-launcher-water>0/8</span></button>',
+      '    </div>',
       '    <div class="sr-only announcer" role="status" aria-live="polite" aria-atomic="true"></div>',
       '  </section>',
       '  </div>',
       '',
       '  <div class="content-stack">',
-      '    <section id="sec-tasks" class="card section-anchor" aria-label="Tasks">',
+      '    <section id="sec-tasks" class="card section-anchor app-page" data-page-panel="tasks" aria-label="Tasks">',
       '      <div class="card-head">',
       '        <h2 class="card-title">Tasks</h2>',
       '        <span class="card-sub" data-task-lock-note></span>',
@@ -271,27 +323,7 @@
       '      <div class="task-list" data-task-list></div>',
       '    </section>',
       '',
-      '    <section id="sec-break" class="section-anchor" aria-label="Ambient audio and guided breaks">',
-      '      <div class="card section-spacer">',
-      '        <div class="card-head">',
-      '          <h2 class="card-title">Ambient Soundscapes</h2>',
-      '          <span class="badge" data-ambient-badge>Off</span>',
-      '        </div>',
-      '        <div class="ambient-grid" data-ambient-grid></div>',
-      '        <div class="slider-row">',
-      '          <label for="ambient-vol">Volume</label>',
-      '          <input id="ambient-vol" type="range" min="0" max="100" step="5" data-ambient-vol />',
-      '          <span data-ambient-vol-val>35%</span>',
-      '        </div>',
-      '        <div class="toggle-row">',
-      '          <span>Auto-pause on break<small>Stays active during focus overtime, resumes on next focus.</small></span>',
-      '          <label class="switch"><input type="checkbox" aria-label="Auto-pause ambient sound on break" data-ambient-autopause /><span class="switch-track"></span></label>',
-      '        </div>',
-      '      </div>',
-      '      <div data-guided-break></div>',
-      '    </section>',
-      '',
-      '    <section id="sec-stats" class="card section-anchor" aria-label="Analytics and history">',
+      '    <section id="sec-stats" class="card section-anchor app-page" data-page-panel="stats" aria-label="Analytics and history">',
       '      <div class="card-head">',
       '        <h2 class="card-title">Stats &amp; History</h2>',
       '        <button type="button" class="btn btn-ghost btn-sm" data-reset-cycle>Reset Cycle</button>',
@@ -301,6 +333,17 @@
       '        <div class="goal-bar"><div class="goal-bar-fill" data-goal-fill style="width:0%"></div></div>',
       '      </div>',
       '      <div class="kpi-grid" data-kpi-grid></div>',
+      '      <div class="wellness-summary-card" data-wellness-summary>',
+      '        <div class="card-head">',
+      '          <h3 class="card-title">Hydration &amp; Wellness Today</h3>',
+      '          <div class="inline-actions">',
+      '            <button type="button" class="btn btn-secondary btn-sm" data-quick-water>+1 Water</button>',
+      '            <button type="button" class="btn btn-ghost btn-sm" data-stats-open-wellness>Tools</button>',
+      '          </div>',
+      '        </div>',
+      '        <div class="kpi-grid" data-wellness-kpi></div>',
+      '        <div class="log-list" data-wellness-log></div>',
+      '      </div>',
       '      <div>',
       '        <p class="card-sub">Last 7 Days</p>',
       '        <div class="weekly-chart" data-weekly-chart></div>',
@@ -323,11 +366,30 @@
       '      </div>',
       '    </section>',
       '',
-      '    <section id="sec-settings" class="card section-anchor" aria-label="Settings">',
+      '    <section id="sec-settings" class="card section-anchor app-page" data-page-panel="settings" aria-label="Settings">',
       '      <div class="card-head">',
       '        <h2 class="card-title">Settings</h2>',
       '        <span class="badge">Local only</span>',
       '      </div>',
+      '      <div>',
+      '        <p class="card-sub mb-2">Smart Pop-up Reminders</p>',
+      '        <div class="toggle-row"><span>Hydration pop-up<small>Asks during focus and logs your yes / snooze / skip response.</small></span><label class="switch"><input type="checkbox" aria-label="Hydration reminder pop-up" data-rem-hydration /><span class="switch-track"></span></label></div>',
+      '        <div class="toggle-row"><span>20-20-20 eye care pop-up<small>Close/open blink &amp; far-gaze tip with a 20s mini-timer.</small></span><label class="switch"><input type="checkbox" aria-label="Eye strain reminder pop-up" data-rem-eye /><span class="switch-track"></span></label></div>',
+      '        <div class="toggle-row"><span>Break exercise tips<small>Shows stretch &amp; breathing cues whenever a break starts.</small></span><label class="switch"><input type="checkbox" aria-label="Break exercise tips pop-up" data-rem-break /><span class="switch-track"></span></label></div>',
+      '        <div class="toggle-row"><span>Task nudge<small>Subtle prompt if you start focus without an active task.</small></span><label class="switch"><input type="checkbox" aria-label="Active task nudge" data-rem-task /><span class="switch-track"></span></label></div>',
+      '        <div class="toggle-row"><span>Sound nudge<small>Subtle prompt if ambient audio is off at focus start.</small></span><label class="switch"><input type="checkbox" aria-label="Ambient sound nudge" data-rem-ambient /><span class="switch-track"></span></label></div>',
+      '        <div class="settings-grid-3 mt-2">',
+      '          <label class="field">Water (m)<input class="input" type="number" inputmode="numeric" min="5" max="120" data-rem-hydration-min /></label>',
+      '          <label class="field">Eye care (m)<input class="input" type="number" inputmode="numeric" min="5" max="120" data-rem-eye-min /></label>',
+      '          <label class="field">Snooze (m)<input class="input" type="number" inputmode="numeric" min="1" max="30" data-rem-snooze-min /></label>',
+      '        </div>',
+      '        <div class="btn-row mt-2">',
+      '          <button type="button" class="btn btn-secondary btn-sm" data-preview-hydration>Test Water</button>',
+      '          <button type="button" class="btn btn-secondary btn-sm" data-preview-eye>Test Eye</button>',
+      '          <button type="button" class="btn btn-secondary btn-sm" data-preview-break>Test Break</button>',
+      '        </div>',
+      '      </div>',
+      '      <hr class="divider" />',
       '      <div>',
       '        <p class="card-sub mb-2">Theme &amp; Palette</p>',
       '        <div class="palette-groups" data-palette-grid></div>',
@@ -379,6 +441,59 @@
       '    </section>',
       '  </div>',
       '',
+      '  <aside class="prompt-toast" data-prompt-card data-prompt-type="" role="status" aria-live="polite" hidden>',
+      '    <div class="prompt-head">',
+      '      <div class="prompt-icon" data-prompt-icon>' + iconSvg('wellness') + '</div>',
+      '      <div class="prompt-copy">',
+      '        <strong class="prompt-title" data-prompt-title></strong>',
+      '        <p class="prompt-body" data-prompt-body></p>',
+      '      </div>',
+      '      <span class="badge" data-prompt-badge hidden></span>',
+      '    </div>',
+      '    <div class="prompt-eye-timer" data-prompt-eye-wrap hidden>',
+      '      <div class="gb-progress"><div class="gb-progress-fill" data-prompt-eye-fill style="width:0%"></div></div>',
+      '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-eye-start>Start 20s</button>',
+      '    </div>',
+      '    <div class="prompt-actions">',
+      '      <button type="button" class="btn btn-primary btn-sm" data-prompt-accept>Yes</button>',
+      '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-secondary hidden>More</button>',
+      '      <button type="button" class="btn btn-secondary btn-sm" data-prompt-snooze hidden>Snooze</button>',
+      '      <button type="button" class="btn btn-ghost btn-sm" data-prompt-skip>Skip</button>',
+      '    </div>',
+      '  </aside>',
+      '',
+      '  <div class="modal-backdrop" data-ambient-sheet hidden>',
+      '    <div class="modal-sheet modal-sheet-scroll" role="dialog" aria-modal="true" aria-label="Ambient soundscapes">',
+      '      <div class="card-head">',
+      '        <h2 class="card-title">Ambient Soundscapes</h2>',
+      '        <div class="inline-actions">',
+      '          <span class="badge" data-ambient-badge>Off</span>',
+      '          <button type="button" class="btn btn-ghost btn-icon" data-close-sheet aria-label="Close ambient sound sheet">' + iconSvg('close') + '</button>',
+      '        </div>',
+      '      </div>',
+      '      <div class="ambient-grid" data-ambient-grid></div>',
+      '      <div class="slider-row">',
+      '        <label for="ambient-vol">Volume</label>',
+      '        <input id="ambient-vol" type="range" min="0" max="100" step="5" data-ambient-vol />',
+      '        <span data-ambient-vol-val>35%</span>',
+      '      </div>',
+      '      <div class="toggle-row">',
+      '        <span>Auto-pause on break<small>Stays active during focus overtime, resumes on next focus.</small></span>',
+      '        <label class="switch"><input type="checkbox" aria-label="Auto-pause ambient sound on break" data-ambient-autopause /><span class="switch-track"></span></label>',
+      '      </div>',
+      '    </div>',
+      '  </div>',
+      '',
+      '  <div class="modal-backdrop" data-wellness-sheet hidden>',
+      '    <div class="modal-sheet modal-sheet-scroll" role="dialog" aria-modal="true" aria-label="Wellness and guided break tools">',
+      '      <div class="card-head">',
+      '        <h2 class="card-title">Wellness &amp; Recovery</h2>',
+      '        <button type="button" class="btn btn-ghost btn-icon" data-close-sheet aria-label="Close wellness sheet">' + iconSvg('close') + '</button>',
+      '      </div>',
+      '      <div data-guided-break></div>',
+      '    </div>',
+      '  </div>',
+      '',
       '  <div class="modal-backdrop" data-cancel-modal hidden>',
       '    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="cancel-title">',
       '      <h3 id="cancel-title" class="card-title" data-cancel-title>Cancel Focus Session</h3>',
@@ -391,6 +506,13 @@
       '      </div>',
       '    </div>',
       '  </div>',
+      '',
+      '  <nav class="app-nav" aria-label="Main navigation">',
+      '    <button type="button" class="app-nav-item" data-nav-page="focus" aria-current="page">' + iconSvg('timer') + '<span>Focus</span></button>',
+      '    <button type="button" class="app-nav-item" data-nav-page="tasks">' + iconSvg('tasks') + '<span>Tasks</span></button>',
+      '    <button type="button" class="app-nav-item" data-nav-page="stats">' + iconSvg('stats') + '<span>Stats</span></button>',
+      '    <button type="button" class="app-nav-item" data-nav-page="settings">' + iconSvg('settings') + '<span>Settings</span></button>',
+      '  </nav>',
       '</main>'
     ].join('\n');
 
@@ -472,7 +594,43 @@
       closeCancelBtn: rootEl.querySelector('[data-close-cancel]'),
       fileNotice: rootEl.querySelector('[data-file-notice]'),
       dismissNoticeBtn: rootEl.querySelector('[data-dismiss-notice]'),
-      storageWarning: rootEl.querySelector('[data-storage-warning]')
+      storageWarning: rootEl.querySelector('[data-storage-warning]'),
+      navButtons: rootEl.querySelectorAll('[data-nav-page]'),
+      jumpTasksBtn: rootEl.querySelector('[data-jump-tasks]'),
+      openAmbientBtn: rootEl.querySelector('[data-open-ambient]'),
+      openWellnessBtn: rootEl.querySelector('[data-open-wellness]'),
+      statsOpenWellnessBtn: rootEl.querySelector('[data-stats-open-wellness]'),
+      quickWaterBtn: rootEl.querySelector('[data-quick-water]'),
+      launcherSound: rootEl.querySelector('[data-launcher-sound]'),
+      launcherWater: rootEl.querySelector('[data-launcher-water]'),
+      wellnessKpi: rootEl.querySelector('[data-wellness-kpi]'),
+      wellnessLog: rootEl.querySelector('[data-wellness-log]'),
+      ambientSheet: rootEl.querySelector('[data-ambient-sheet]'),
+      wellnessSheet: rootEl.querySelector('[data-wellness-sheet]'),
+      closeSheetBtns: rootEl.querySelectorAll('[data-close-sheet]'),
+      promptCard: rootEl.querySelector('[data-prompt-card]'),
+      promptIcon: rootEl.querySelector('[data-prompt-icon]'),
+      promptTitle: rootEl.querySelector('[data-prompt-title]'),
+      promptBody: rootEl.querySelector('[data-prompt-body]'),
+      promptBadge: rootEl.querySelector('[data-prompt-badge]'),
+      promptEyeWrap: rootEl.querySelector('[data-prompt-eye-wrap]'),
+      promptEyeFill: rootEl.querySelector('[data-prompt-eye-fill]'),
+      promptEyeStart: rootEl.querySelector('[data-prompt-eye-start]'),
+      promptAccept: rootEl.querySelector('[data-prompt-accept]'),
+      promptSecondary: rootEl.querySelector('[data-prompt-secondary]'),
+      promptSnooze: rootEl.querySelector('[data-prompt-snooze]'),
+      promptSkip: rootEl.querySelector('[data-prompt-skip]'),
+      remHydration: rootEl.querySelector('[data-rem-hydration]'),
+      remEye: rootEl.querySelector('[data-rem-eye]'),
+      remBreak: rootEl.querySelector('[data-rem-break]'),
+      remTask: rootEl.querySelector('[data-rem-task]'),
+      remAmbient: rootEl.querySelector('[data-rem-ambient]'),
+      remHydrationMin: rootEl.querySelector('[data-rem-hydration-min]'),
+      remEyeMin: rootEl.querySelector('[data-rem-eye-min]'),
+      remSnoozeMin: rootEl.querySelector('[data-rem-snooze-min]'),
+      previewHydrationBtn: rootEl.querySelector('[data-preview-hydration]'),
+      previewEyeBtn: rootEl.querySelector('[data-preview-eye]'),
+      previewBreakBtn: rootEl.querySelector('[data-preview-break]')
     };
 
     var guidedHandle = Guided.mount(el.guidedBreak, {
@@ -480,10 +638,361 @@
         return { cups: data.hydration.cups, target: data.settings.hydrationTarget };
       },
       onHydrationChange: function (nextCups) {
-        data.hydration.cups = Math.max(0, Math.floor(nextCups));
+        var prev = data.hydration.cups || 0;
+        var clamped = Math.max(0, Math.floor(nextCups));
+        data.hydration.cups = clamped;
+        if (clamped > prev) {
+          appendHydrationLog('yes', 'manual', clamped, Date.now());
+        }
         persist();
+        syncLauncherBadges();
+        lastStatsKey = '';
       }
     });
+
+    function appendHydrationLog(response, source, cupsAfter, nowMs) {
+      if (!Array.isArray(data.hydrationLogs)) data.hydrationLogs = [];
+      data.hydrationLogs.push({
+        id: 'h-' + Math.floor(nowMs).toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+        atMs: nowMs,
+        dayKey: Engine.formatDayKey(nowMs),
+        response: response,
+        source: source || 'prompt',
+        cupsAfter: Math.max(0, Math.floor(cupsAfter || 0))
+      });
+      if (data.hydrationLogs.length > 200) {
+        data.hydrationLogs = data.hydrationLogs.slice(data.hydrationLogs.length - 200);
+      }
+    }
+
+    function appendWellnessLog(kind, response, detail, nowMs) {
+      if (!Array.isArray(data.wellnessLogs)) data.wellnessLogs = [];
+      data.wellnessLogs.push({
+        id: 'w-' + Math.floor(nowMs).toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+        atMs: nowMs,
+        dayKey: Engine.formatDayKey(nowMs),
+        kind: kind,
+        response: response,
+        detail: detail || ''
+      });
+      if (data.wellnessLogs.length > 200) {
+        data.wellnessLogs = data.wellnessLogs.slice(data.wellnessLogs.length - 200);
+      }
+    }
+
+    function syncLauncherBadges() {
+      if (el.launcherWater) {
+        el.launcherWater.textContent = (data.hydration.cups || 0) + '/' + (data.settings.hydrationTarget || 8);
+      }
+      if (el.launcherSound) {
+        var ak = data.settings.ambientKind || 'off';
+        el.launcherSound.textContent = ak === 'off' ? 'Off' : (ak.charAt(0).toUpperCase() + ak.slice(1));
+      }
+    }
+
+    function navigateTo(page, updateHash) {
+      var target = Object.prototype.hasOwnProperty.call(VALID_PAGES, page) ? page : 'focus';
+      currentPage = target;
+      if (el.shell && el.shell.setAttribute) {
+        el.shell.setAttribute('data-page', target);
+      }
+      if (el.navButtons && el.navButtons.length) {
+        for (var i = 0; i < el.navButtons.length; i++) {
+          var btn = el.navButtons[i];
+          var isCur = btn.getAttribute && btn.getAttribute('data-nav-page') === target;
+          if (isCur) {
+            btn.setAttribute('aria-current', 'page');
+            if (btn.classList) btn.classList.add('is-active');
+          } else {
+            if (btn.removeAttribute) btn.removeAttribute('aria-current');
+            if (btn.classList) btn.classList.remove('is-active');
+          }
+        }
+      }
+      if (updateHash !== false && typeof window !== 'undefined' && window.history && window.history.replaceState) {
+        try {
+          var nextHash = '#' + target;
+          if (window.location.hash !== nextHash) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search + nextHash);
+          }
+        } catch (_err) {}
+      }
+      if (target === 'focus') {
+        syncFocusBarToScroll(false);
+        updatePanelOffset();
+      } else {
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+          try { window.scrollTo(0, 0); } catch (_err) {}
+        }
+      }
+    }
+
+    function openDrawerSheet(which, triggerEl) {
+      openSheet = which === 'ambient' || which === 'wellness' ? which : null;
+      sheetTriggerEl = triggerEl || (typeof document !== 'undefined' ? document.activeElement : null);
+      if (el.ambientSheet) el.ambientSheet.hidden = openSheet !== 'ambient';
+      if (el.wellnessSheet) el.wellnessSheet.hidden = openSheet !== 'wellness';
+      if (openSheet === 'wellness') {
+        guidedHandle.syncHydration();
+      }
+    }
+
+    function closeDrawerSheet() {
+      openSheet = null;
+      if (el.ambientSheet) el.ambientSheet.hidden = true;
+      if (el.wellnessSheet) el.wellnessSheet.hidden = true;
+      if (sheetTriggerEl && typeof sheetTriggerEl.focus === 'function') {
+        try { sheetTriggerEl.focus(); } catch (_err) {}
+      }
+      sheetTriggerEl = null;
+    }
+
+    function stopPromptEyeTimer() {
+      if (promptEyeIntervalId !== null) {
+        window.clearInterval(promptEyeIntervalId);
+        promptEyeIntervalId = null;
+      }
+      promptEyeStartedAtMs = null;
+    }
+
+    function renderPromptEyeTimer(nowMs) {
+      if (!el.promptEyeFill || !el.promptEyeStart) return;
+      if (promptEyeDone) {
+        el.promptEyeFill.style.width = '100%';
+        el.promptEyeStart.textContent = 'Eyes rested';
+        el.promptEyeStart.disabled = true;
+        return;
+      }
+      if (promptEyeStartedAtMs === null) {
+        el.promptEyeFill.style.width = '0%';
+        el.promptEyeStart.textContent = 'Start 20s';
+        el.promptEyeStart.disabled = false;
+        return;
+      }
+      var eyeState = Guided.getEyeTimerRemaining(promptEyeStartedAtMs, nowMs);
+      var elapsed = Math.max(0, Guided.EYE_REST_SEC - eyeState.remainingSec);
+      el.promptEyeFill.style.width = Math.min(100, (elapsed / Guided.EYE_REST_SEC) * 100).toFixed(1) + '%';
+      if (eyeState.done) {
+        promptEyeDone = true;
+        stopPromptEyeTimer();
+        el.promptEyeStart.textContent = 'Eyes rested';
+        el.promptEyeStart.disabled = true;
+        announce('20-20-20 eye rest complete.');
+      } else {
+        el.promptEyeStart.textContent = eyeState.remainingSec + 's left';
+        el.promptEyeStart.disabled = true;
+      }
+    }
+
+    function startPromptEyeTimer() {
+      stopPromptEyeTimer();
+      promptEyeDone = false;
+      promptEyeStartedAtMs = Guided.createEyeTimer(Date.now());
+      renderPromptEyeTimer(promptEyeStartedAtMs);
+      promptEyeIntervalId = window.setInterval(function () {
+        renderPromptEyeTimer(Date.now());
+      }, 250);
+    }
+
+    function renderPromptCard(prompt) {
+      if (!el.promptCard) return;
+      if (!prompt) {
+        if (currentRenderedPromptId !== null) {
+          currentRenderedPromptId = null;
+          stopPromptEyeTimer();
+          promptEyeDone = false;
+        }
+        el.promptCard.hidden = true;
+        el.promptCard.setAttribute('data-prompt-type', '');
+        return;
+      }
+
+      var isNew = prompt.id !== currentRenderedPromptId;
+      currentRenderedPromptId = prompt.id;
+      if (isNew) {
+        stopPromptEyeTimer();
+        promptEyeDone = false;
+      }
+
+      el.promptCard.hidden = false;
+      el.promptCard.setAttribute('data-prompt-type', prompt.type);
+      if (el.promptTitle) el.promptTitle.textContent = prompt.title || '';
+      if (el.promptBody) el.promptBody.textContent = prompt.body || '';
+
+      var iconName = 'sparkle';
+      if (prompt.type === 'hydration') iconName = 'wellness';
+      else if (prompt.type === 'eyeStrain') iconName = 'eye';
+      else if (prompt.type === 'breakExercise') iconName = 'stretch';
+      else if (prompt.type === 'taskNudge') iconName = 'tasks';
+      else if (prompt.type === 'ambientNudge') iconName = 'sound';
+      if (el.promptIcon) el.promptIcon.innerHTML = iconSvg(iconName);
+
+      if (el.promptBadge) {
+        if (prompt.type === 'hydration') {
+          el.promptBadge.textContent = (data.hydration.cups || 0) + ' / ' + (data.settings.hydrationTarget || 8);
+          el.promptBadge.hidden = false;
+        } else if (prompt.type === 'breakExercise' && prompt.stretch && prompt.stretch.duration) {
+          el.promptBadge.textContent = prompt.stretch.duration;
+          el.promptBadge.hidden = false;
+        } else {
+          el.promptBadge.hidden = true;
+        }
+      }
+
+      if (el.promptEyeWrap) {
+        el.promptEyeWrap.hidden = !prompt.hasMiniTimer;
+        if (prompt.hasMiniTimer && isNew) renderPromptEyeTimer(Date.now());
+      }
+
+      if (el.promptAccept) el.promptAccept.textContent = prompt.ctaAccept || 'Done';
+      if (el.promptSecondary) {
+        if (prompt.type === 'breakExercise') {
+          el.promptSecondary.textContent = prompt.ctaNext || 'Next tip';
+          el.promptSecondary.hidden = false;
+        } else if (prompt.ctaSecondary) {
+          el.promptSecondary.textContent = prompt.ctaSecondary;
+          el.promptSecondary.hidden = false;
+        } else {
+          el.promptSecondary.hidden = true;
+        }
+      }
+      if (el.promptSnooze) {
+        if (prompt.ctaSnooze) {
+          el.promptSnooze.textContent = prompt.ctaSnooze;
+          el.promptSnooze.hidden = false;
+        } else {
+          el.promptSnooze.hidden = true;
+        }
+      }
+      if (el.promptSkip) {
+        if (prompt.ctaDismiss) {
+          el.promptSkip.textContent = prompt.ctaDismiss;
+          el.promptSkip.hidden = false;
+        } else {
+          el.promptSkip.hidden = true;
+        }
+      }
+    }
+
+    function getPromptReminders() {
+      if (Prompt && typeof Prompt.sanitizeReminderSettings === 'function') {
+        return Prompt.sanitizeReminderSettings(data.settings.reminders);
+      }
+      return data.settings.reminders || {};
+    }
+
+    function buildPromptContext(snap, nowMs) {
+      var dayKey = Engine.formatDayKey(nowMs);
+      var goalSec = Math.max(60, Math.round((data.settings.goalMinutes || 120) * 60));
+      var todayFocusSec = 0;
+      for (var i = 0; i < data.sessionLogs.length; i++) {
+        var entry = data.sessionLogs[i];
+        if (entry && entry.phase === 'focus' && entry.dayKey === dayKey && typeof entry.actualSeconds === 'number') {
+          todayFocusSec += Math.max(0, entry.actualSeconds);
+        }
+      }
+      return {
+        nowMs: nowMs,
+        dayKey: dayKey,
+        phase: snap.phase,
+        phaseStatus: snap.phaseStatus,
+        elapsedSeconds: snap.elapsedSeconds,
+        sessionKey: snap.phase + '|' + sessionSeq,
+        hasActiveTask: Boolean(state.activeTaskId && findTask(state.activeTaskId)),
+        ambientKind: data.settings.ambientKind || 'off',
+        hydrationCups: data.hydration.cups || 0,
+        hydrationTarget: data.settings.hydrationTarget || 8,
+        goalMet: todayFocusSec >= goalSec,
+        breakIndex: breakCounter,
+        stretches: Guided.STRETCH_PROMPTS,
+        reminders: getPromptReminders()
+      };
+    }
+
+    function evaluatePrompts(snap, nowMs) {
+      if (!Prompt || !promptState) return;
+      var res = Prompt.evaluate(promptState, buildPromptContext(snap, nowMs));
+      promptState = res.state;
+      renderPromptCard(res.prompt);
+    }
+
+    function handlePromptAction(action) {
+      if (!Prompt || !promptState || !promptState.activePrompt) return;
+      var active = promptState.activePrompt;
+      var now = Date.now();
+      var dayKey = Engine.formatDayKey(now);
+      var reminders = getPromptReminders();
+
+      if (action === 'secondary') {
+        if (active.type === 'breakExercise') {
+          breakCounter += 1;
+          var stretches = Guided.STRETCH_PROMPTS || [];
+          var nextIdx = stretches.length ? (breakCounter % stretches.length) : 0;
+          var updated = Prompt.buildPrompt('breakExercise', buildPromptContext(Engine.getSnapshot(state, now), now), nextIdx);
+          promptState.activePrompt = updated;
+          renderPromptCard(updated);
+          return;
+        }
+        if (active.type === 'goalReached') {
+          navigateTo('stats');
+          action = 'accept';
+        }
+      }
+
+      if (action === 'accept' && active.type === 'hydration') {
+        data.hydration.cups = Math.max(0, (data.hydration.cups || 0) + 1);
+      }
+
+      var resolved = Prompt.resolvePrompt(promptState, action, {
+        nowMs: now,
+        dayKey: dayKey,
+        snoozeMin: reminders.snoozeMin || 5,
+        cupsAfter: data.hydration.cups || 0
+      });
+      promptState = resolved.state;
+
+      if (resolved.logEvent && resolved.logEvent.entry) {
+        if (resolved.logEvent.category === 'hydration') {
+          if (!Array.isArray(data.hydrationLogs)) data.hydrationLogs = [];
+          data.hydrationLogs.push(resolved.logEvent.entry);
+          if (data.hydrationLogs.length > 200) data.hydrationLogs = data.hydrationLogs.slice(data.hydrationLogs.length - 200);
+        } else if (resolved.logEvent.category === 'wellness') {
+          if (!Array.isArray(data.wellnessLogs)) data.wellnessLogs = [];
+          data.wellnessLogs.push(resolved.logEvent.entry);
+          if (data.wellnessLogs.length > 200) data.wellnessLogs = data.wellnessLogs.slice(data.wellnessLogs.length - 200);
+        }
+        persist();
+        guidedHandle.syncHydration();
+        syncLauncherBadges();
+        lastStatsKey = '';
+        renderStats(dayKey);
+      }
+
+      if (action === 'accept') {
+        if (active.type === 'hydration') {
+          announce('Hydration logged: ' + (data.hydration.cups || 0) + ' of ' + (data.settings.hydrationTarget || 8) + ' cups.');
+        } else if (active.type === 'taskNudge') {
+          navigateTo('tasks');
+        } else if (active.type === 'ambientNudge') {
+          openDrawerSheet('ambient');
+        }
+      }
+
+      renderPromptCard(null);
+    }
+
+    function triggerPreviewPrompt(type) {
+      if (!Prompt || !promptState) return;
+      var now = Date.now();
+      var snap = Engine.getSnapshot(state, now);
+      var ctx = buildPromptContext(snap, now);
+      if (type === 'breakExercise') {
+        ctx.phase = 'shortBreak';
+      }
+      var preview = Prompt.buildPrompt(type, ctx, breakCounter);
+      promptState.activePrompt = preview;
+      renderPromptCard(preview);
+    }
 
     function findTask(id) {
       if (!id) return null;
@@ -549,6 +1058,7 @@
         el.ambientBadge.textContent = effKind === 'off'
           ? (data.settings.ambientKind !== 'off' && data.settings.autoPauseAmbientOnBreak ? 'Paused (break)' : 'Off')
           : effKind.charAt(0).toUpperCase() + effKind.slice(1);
+        syncLauncherBadges();
       }
       var desiredWakeLock = Boolean(data.settings.wakeLock && snap.phaseStatus === 'running');
       if (desiredWakeLock !== lastWakeLockDesired) {
@@ -626,11 +1136,17 @@
       if (prevPhase !== state.phase && (state.phase === 'shortBreak' || state.phase === 'longBreak')) {
         breakCounter += 1;
       }
+      if (prevPhase !== state.phase || (activeSessionWasIdle && state.phaseStatus === 'running')) {
+        sessionSeq += 1;
+      }
+      activeSessionPhase = state.phase;
+      activeSessionWasIdle = state.phaseStatus === 'idle';
 
       var snap = render(now);
       if (changed || fullAction.type === 'TICK') {
         syncAudioAndWakeLock(snap);
       }
+      evaluatePrompts(snap, now);
 
       var nextStatusKey = snap.phase + '|' + snap.phaseStatus + '|' + snap.alarmActive;
       if (nextStatusKey !== lastStatusKey) {
@@ -1357,6 +1873,16 @@
       el.cfgVibrate.checked = Boolean(data.settings.vibrate);
       el.cfgWakeLock.checked = Boolean(data.settings.wakeLock);
 
+      var rem = getPromptReminders();
+      if (el.remHydration) el.remHydration.checked = Boolean(rem.hydrationEnabled);
+      if (el.remEye) el.remEye.checked = Boolean(rem.eyeStrainEnabled);
+      if (el.remBreak) el.remBreak.checked = Boolean(rem.breakExerciseEnabled);
+      if (el.remTask) el.remTask.checked = Boolean(rem.taskNudgeEnabled);
+      if (el.remAmbient) el.remAmbient.checked = Boolean(rem.ambientNudgeEnabled);
+      if (el.remHydrationMin) el.remHydrationMin.value = String(rem.hydrationIntervalMin || 15);
+      if (el.remEyeMin) el.remEyeMin.value = String(rem.eyeStrainIntervalMin || 20);
+      if (el.remSnoozeMin) el.remSnoozeMin.value = String(rem.snoozeMin || 5);
+
       updateNotifStatus();
     }
 
@@ -1381,11 +1907,53 @@
     }
 
     function renderStats(dayKey) {
-      var key = dayKey + '|' + data.sessionLogs.length + '|' + data.interruptionLogs.length + '|' + data.settings.goalMinutes;
+      var hLogs = Array.isArray(data.hydrationLogs) ? data.hydrationLogs : [];
+      var wLogs = Array.isArray(data.wellnessLogs) ? data.wellnessLogs : [];
+      var key = dayKey + '|' + data.sessionLogs.length + '|' + data.interruptionLogs.length + '|' +
+        data.settings.goalMinutes + '|' + (data.hydration.cups || 0) + '|' + data.settings.hydrationTarget + '|' +
+        hLogs.length + '|' + wLogs.length;
       if (key === lastStatsKey) return;
       lastStatsKey = key;
 
-      var s = Analytics.computeSummary(data.sessionLogs, data.interruptionLogs, data.settings.goalMinutes, dayKey);
+      var s = Analytics.computeSummary(
+        data.sessionLogs,
+        data.interruptionLogs,
+        data.settings.goalMinutes,
+        dayKey,
+        hLogs,
+        wLogs
+      );
+
+      if (el.wellnessKpi && s.wellness) {
+        el.wellnessKpi.innerHTML = [
+          { v: (data.hydration.cups || 0) + '/' + (data.settings.hydrationTarget || 8), l: 'Water Cups' },
+          { v: String(s.wellness.todayHydrationYes), l: 'Yes Logged' },
+          { v: String(s.wellness.todayEyeRests), l: 'Eye Rests' },
+          { v: String(s.wellness.todayStretches), l: 'Stretches' }
+        ].map(function (k) {
+          return '<div class="kpi"><span class="kpi-val">' + k.v + '</span><span class="kpi-lbl">' + k.l + '</span></div>';
+        }).join('');
+      }
+      if (el.wellnessLog && s.wellness) {
+        var combined = [];
+        s.wellness.recentHydrationLogs.forEach(function (entry) {
+          var lbl = entry.response === 'yes' ? 'Drank water (+1)' : (entry.response === 'snooze' ? 'Water snoozed' : 'Water skipped');
+          combined.push({ atMs: entry.atMs || 0, label: lbl, meta: formatShortTime(entry.atMs) + ' · ' + (entry.cupsAfter || 0) + ' cups' });
+        });
+        s.wellness.recentWellnessLogs.forEach(function (entry) {
+          var kLbl = entry.kind === 'eye_rest' ? '20-20-20 eye rest' : (entry.kind === 'stretch' ? (entry.detail || 'Stretch') : 'Breathing');
+          combined.push({ atMs: entry.atMs || 0, label: kLbl, meta: formatShortTime(entry.atMs) + ' · ' + (entry.response || 'done') });
+        });
+        combined.sort(function (a, b) { return b.atMs - a.atMs; });
+        if (combined.length === 0) {
+          el.wellnessLog.innerHTML = '<div class="empty-state">No hydration or wellness gestures logged yet today.</div>';
+        } else {
+          el.wellnessLog.innerHTML = combined.slice(0, 6).map(function (row) {
+            return '<div class="log-row"><span>' + escapeHtml(row.label) + '</span><span class="muted">' + escapeHtml(row.meta) + '</span></div>';
+          }).join('');
+        }
+      }
+      syncLauncherBadges();
 
       el.stripPomos.textContent = String(s.todayPomodoros);
       el.stripMins.textContent = s.todayFocusMinutes + 'm';
@@ -1667,7 +2235,97 @@
       data.settings.hydrationTarget = cups;
       persist();
       guidedHandle.syncHydration();
+      syncLauncherBadges();
+      lastStatsKey = '';
+      renderStats(Engine.formatDayKey(Date.now()));
     });
+
+    function saveReminderChanges() {
+      if (!data.settings.reminders) {
+        data.settings.reminders = Prompt ? Prompt.createDefaultReminderSettings() : {};
+      }
+      var r = data.settings.reminders;
+      if (el.remHydration) r.hydrationEnabled = Boolean(el.remHydration.checked);
+      if (el.remEye) r.eyeStrainEnabled = Boolean(el.remEye.checked);
+      if (el.remBreak) r.breakExerciseEnabled = Boolean(el.remBreak.checked);
+      if (el.remTask) r.taskNudgeEnabled = Boolean(el.remTask.checked);
+      if (el.remAmbient) r.ambientNudgeEnabled = Boolean(el.remAmbient.checked);
+      if (el.remHydrationMin) {
+        var hv = Math.max(5, Math.min(120, parseInt(el.remHydrationMin.value, 10) || 15));
+        el.remHydrationMin.value = String(hv);
+        r.hydrationIntervalMin = hv;
+      }
+      if (el.remEyeMin) {
+        var ev = Math.max(5, Math.min(120, parseInt(el.remEyeMin.value, 10) || 20));
+        el.remEyeMin.value = String(ev);
+        r.eyeStrainIntervalMin = ev;
+      }
+      if (el.remSnoozeMin) {
+        var sv = Math.max(1, Math.min(30, parseInt(el.remSnoozeMin.value, 10) || 5));
+        el.remSnoozeMin.value = String(sv);
+        r.snoozeMin = sv;
+      }
+      persist();
+    }
+
+    [el.remHydration, el.remEye, el.remBreak, el.remTask, el.remAmbient, el.remHydrationMin, el.remEyeMin, el.remSnoozeMin].forEach(function (inp) {
+      if (inp && inp.addEventListener) inp.addEventListener('change', saveReminderChanges);
+    });
+    if (el.previewHydrationBtn) el.previewHydrationBtn.addEventListener('click', function () { triggerPreviewPrompt('hydration'); });
+    if (el.previewEyeBtn) el.previewEyeBtn.addEventListener('click', function () { triggerPreviewPrompt('eyeStrain'); });
+    if (el.previewBreakBtn) el.previewBreakBtn.addEventListener('click', function () { triggerPreviewPrompt('breakExercise'); });
+
+    if (el.navButtons && el.navButtons.length) {
+      for (var nb = 0; nb < el.navButtons.length; nb++) {
+        (function (btn) {
+          btn.addEventListener('click', function () {
+            navigateTo(btn.getAttribute('data-nav-page'), true);
+          });
+        })(el.navButtons[nb]);
+      }
+    }
+    if (el.jumpTasksBtn) el.jumpTasksBtn.addEventListener('click', function () { navigateTo('tasks', true); });
+    if (el.openAmbientBtn) el.openAmbientBtn.addEventListener('click', function () { openDrawerSheet('ambient', el.openAmbientBtn); });
+    if (el.openWellnessBtn) el.openWellnessBtn.addEventListener('click', function () { openDrawerSheet('wellness', el.openWellnessBtn); });
+    if (el.statsOpenWellnessBtn) el.statsOpenWellnessBtn.addEventListener('click', function () { openDrawerSheet('wellness', el.statsOpenWellnessBtn); });
+    if (el.quickWaterBtn) {
+      el.quickWaterBtn.addEventListener('click', function () {
+        var now = Date.now();
+        data.hydration.cups = (data.hydration.cups || 0) + 1;
+        appendHydrationLog('yes', 'manual', data.hydration.cups, now);
+        persist();
+        guidedHandle.syncHydration();
+        syncLauncherBadges();
+        lastStatsKey = '';
+        renderStats(Engine.formatDayKey(now));
+        announce('Hydration logged: ' + data.hydration.cups + ' of ' + (data.settings.hydrationTarget || 8) + ' cups.');
+      });
+    }
+    if (el.closeSheetBtns && el.closeSheetBtns.length) {
+      for (var cs = 0; cs < el.closeSheetBtns.length; cs++) {
+        el.closeSheetBtns[cs].addEventListener('click', closeDrawerSheet);
+      }
+    }
+    if (el.ambientSheet) {
+      el.ambientSheet.addEventListener('click', function (ev) {
+        if (ev.target === el.ambientSheet) closeDrawerSheet();
+      });
+    }
+    if (el.wellnessSheet) {
+      el.wellnessSheet.addEventListener('click', function (ev) {
+        if (ev.target === el.wellnessSheet) closeDrawerSheet();
+      });
+    }
+
+    if (el.promptAccept) el.promptAccept.addEventListener('click', function () { handlePromptAction('accept'); });
+    if (el.promptSecondary) el.promptSecondary.addEventListener('click', function () { handlePromptAction('secondary'); });
+    if (el.promptSnooze) el.promptSnooze.addEventListener('click', function () { handlePromptAction('snooze'); });
+    if (el.promptSkip) el.promptSkip.addEventListener('click', function () { handlePromptAction('skip'); });
+    if (el.promptEyeStart) el.promptEyeStart.addEventListener('click', startPromptEyeTimer);
+
+    function onHashChange() {
+      navigateTo(parseHash(typeof window !== 'undefined' && window.location ? window.location.hash : ''), false);
+    }
 
     function readIntInRange(inputEl, min, max, label) {
       var raw = inputEl ? String(inputEl.value || '').trim() : '';
@@ -1793,6 +2451,9 @@
       if (cancelModalOpen && ev.key === 'Escape') {
         ev.preventDefault();
         closeCancelModal();
+      } else if (openSheet && ev.key === 'Escape') {
+        ev.preventDefault();
+        closeDrawerSheet();
       }
     }
     document.addEventListener('keydown', onDocumentKeydown);
@@ -1864,6 +2525,7 @@
     window.addEventListener('resize', updatePanelOffset);
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('pointerdown', onFirstGesture);
+    window.addEventListener('hashchange', onHashChange);
 
     if (el.toggleMinimizeBtn) {
       el.toggleMinimizeBtn.addEventListener('click', function () {
@@ -1897,9 +2559,12 @@
     var initialScrollY = readScrollY();
     var initialSnap = render(bootNow);
     measureHeroHeight();
+    navigateTo(currentPage, false);
     setFocusBarMode(getFocusBarMode() === 'auto' && initialScrollY >= SCROLL_MINIMIZE_Y, false);
     updatePanelOffset();
     syncAudioAndWakeLock(initialSnap);
+    syncLauncherBadges();
+    evaluatePrompts(initialSnap, bootNow);
     if (pendingBootEvents.length > 0) {
       handleEvents(pendingBootEvents, state);
       var postBootMsg = describeTransition(preBootPhase, preBootStatus, preBootAlarm, initialSnap);
@@ -1919,6 +2584,7 @@
         heroResizeObserver = null;
       }
       window.clearInterval(intervalId);
+      stopPromptEyeTimer();
       guidedHandle.destroy();
       Audio.destroy();
       document.removeEventListener('keydown', onDocumentKeydown);
@@ -1928,6 +2594,7 @@
       window.removeEventListener('resize', updatePanelOffset);
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('hashchange', onHashChange);
       if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.removeEventListener) {
         navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage);
       }
