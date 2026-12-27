@@ -1986,6 +1986,16 @@ select:focus-visible {
 }
 
 /* 4-Page App Shell, Bottom Nav, Launchers, Pop-up Toast & Drawer Sheets */
+.shell[data-page="focus"] {
+  width: 100%;
+  max-width: none;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    calc(96px + env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+}
+
 .shell[data-page="focus"] .app-page,
 .shell[data-page="focus"] .content-stack {
   display: none;
@@ -1994,19 +2004,76 @@ select:focus-visible {
 .shell[data-page="focus"] .focus-bar-slot,
 .shell[data-page="focus"][data-focus-bar-mode="sticky"] .focus-bar-slot {
   position: static;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   width: 100%;
-  margin: auto 0;
+  min-height: 0;
+  margin: 0;
   background: transparent;
 }
 
 .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .top-panel,
 .shell[data-page="focus"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .top-panel {
+  --text-hero: clamp(44px, min(14vw, 8dvh), 72px);
+  flex: 1 1 auto;
   width: 100%;
+  min-height: 0;
   margin: 0;
-  background: var(--panel-bg-stuck);
-  border: 1px solid var(--panel-border-stuck);
-  border-radius: var(--radius-panel);
-  padding: var(--space-4);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: var(--space-2) 0 var(--space-4);
+  align-items: stretch;
+  gap: var(--space-4);
+}
+
+.shell[data-page="focus"]:not([data-focus-bar="minimized"]) .preset-row,
+.shell[data-page="focus"]:not([data-focus-bar="minimized"]) .controls,
+.shell[data-page="focus"]:not([data-focus-bar="minimized"]) .focus-launchers {
+  width: 100%;
+  max-width: 560px;
+  align-self: center;
+}
+
+.shell[data-page="focus"]:not([data-focus-bar="minimized"]) .stats-strip {
+  width: 100%;
+  max-width: 640px;
+  align-self: center;
+}
+
+.shell[data-page="focus"]:not([data-focus-bar="minimized"]) .ring-row {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-6);
+  padding: var(--space-2) 0;
+}
+
+.shell[data-page="focus"]:not([data-focus-bar="minimized"]) .ring-stage {
+  width: max(160px, min(70vw, 34dvh, 300px));
+}
+
+.shell[data-page="focus"]:not([data-focus-bar="minimized"]) .ring-side {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 440px;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.shell[data-page="focus"]:not([data-focus-bar="minimized"]) .active-task-btn {
+  align-items: center;
+  text-align: center;
+}
+
+.shell[data-page="focus"]:not([data-focus-bar="minimized"]) .quick-mini-controls {
+  justify-content: center;
 }
 
 .shell[data-page="tasks"] .app-page:not([data-page-panel="tasks"]),
@@ -2408,6 +2475,64 @@ select:focus-visible {
     max-width: 560px;
     gap: var(--space-4);
     padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .shell[data-page="focus"] {
+    width: 100%;
+    max-width: none;
+    padding:
+      max(24px, env(safe-area-inset-top))
+      clamp(24px, 5vw, 64px)
+      calc(108px + env(safe-area-inset-bottom));
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .top-panel,
+  .shell[data-page="focus"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .top-panel {
+    --text-hero: clamp(56px, 8dvh, 84px);
+    gap: var(--space-6);
+    padding: 0 0 var(--space-4);
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .preset-row {
+    max-width: 560px;
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .controls {
+    max-width: 600px;
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .stats-strip {
+    max-width: 720px;
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .focus-launchers {
+    max-width: 560px;
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .ring-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(32px, 6vw, 80px);
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .ring-stage {
+    width: max(220px, min(46dvh, 38vw, 380px));
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .ring-side {
+    flex: 0 1 360px;
+    max-width: 360px;
+    align-items: stretch;
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .active-task-btn {
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  .shell[data-page="focus"]:not([data-focus-bar="minimized"]) .quick-mini-controls {
+    justify-content: flex-start;
   }
 
   .app-nav {
