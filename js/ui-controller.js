@@ -331,9 +331,8 @@
       '  <div class="caveat-banner" data-storage-warning role="alert" hidden>',
       '    <span><strong>Storage full or blocked:</strong> Changes could not be saved locally. Free browser storage or allow site data so sessions are not lost.</span>',
       '  </div>',
-      '  <div class="focus-bar-slot" data-focus-bar-slot>',
-      '  <section class="top-panel" aria-label="Pomodoro timer">',
-      '    <header class="brand-bar">',
+      '  <div class="app-top-row" data-top-row>',
+      '    <header class="brand-bar" data-brand-bar>',
       '      <div class="brand-left">',
       '        <h1 class="brand-name">Pomodo It</h1>',
       '        <div class="cycle-dots" role="img" aria-label="Cycle 0 of 4"></div>',
@@ -345,6 +344,8 @@
       '        <button type="button" class="focus-bar-toggle-btn" data-toggle-minimize aria-pressed="true" aria-label="Auto-minimize focus bar to side on scroll" title="Toggle auto-minimize vs flush sticky top"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"></rect><line x1="4" y1="10" x2="20" y2="10"></line></svg></button>',
       '      </div>',
       '    </header>',
+      '    <div class="focus-bar-slot" data-focus-bar-slot>',
+      '    <section class="top-panel" aria-label="Pomodoro timer">',
       '    <div class="preset-row" role="group" aria-label="Timer presets" data-presets></div>',
       '    <div class="ring-row">',
       '      <div class="ring-stage">',
@@ -378,7 +379,8 @@
       '      <button type="button" class="launcher-pill" data-open-wellness>' + iconSvg('wellness') + '<span>Wellness</span><span class="launcher-val" data-launcher-water>0/8</span></button>',
       '    </div>',
       '    <div class="sr-only announcer" role="status" aria-live="polite" aria-atomic="true"></div>',
-      '  </section>',
+      '    </section>',
+      '    </div>',
       '  </div>',
       '',
       '  <div class="content-stack">',
@@ -606,6 +608,8 @@
 
     var el = {
       shell: rootEl.querySelector('.shell'),
+      topRow: rootEl.querySelector('[data-top-row]'),
+      brandBar: rootEl.querySelector('[data-brand-bar]'),
       cycleDots: rootEl.querySelector('.cycle-dots'),
       strictBadge: rootEl.querySelector('[data-strict-badge]'),
       debtBadge: rootEl.querySelector('[data-debt-badge]'),
@@ -828,7 +832,7 @@
     }
 
     function setBackgroundInert(isModalOpen) {
-      var targets = [el.focusBarSlot, el.contentStack, el.appNav, el.promptCard];
+      var targets = [el.brandBar, el.focusBarSlot, el.contentStack, el.appNav, el.promptCard];
       for (var i = 0; i < targets.length; i++) {
         var node = targets[i];
         if (!node) continue;

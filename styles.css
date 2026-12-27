@@ -468,6 +468,14 @@ body {
 .caveat-banner + .caveat-banner { margin-top: 0; }
 .caveat-banner strong { color: var(--text); }
 
+/* Standalone Top Navbar + Focus Timer Slot Container */
+.app-top-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 /* Layout spacer keeps document height constant while .top-panel morphs */
 .focus-bar-slot {
   width: 100%;
@@ -565,12 +573,11 @@ body {
   width: auto;
   max-width: calc(100vw - 32px);
   margin: 0;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   flex-direction: row;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-3);
   background: var(--panel-bg);
   -webkit-backdrop-filter: var(--panel-blur);
   backdrop-filter: var(--panel-blur);
@@ -590,36 +597,6 @@ body {
   will-change: transform;
 }
 
-.shell[data-focus-bar="minimized"] .brand-bar {
-  width: 100%;
-  flex: 0 0 100%;
-  justify-content: center;
-  gap: var(--space-2);
-  padding-bottom: 2px;
-}
-
-.shell[data-focus-bar="minimized"] .brand-left {
-  width: 100%;
-  justify-content: center;
-  gap: var(--space-2);
-}
-
-.shell[data-focus-bar="minimized"] .brand-name {
-  font-size: var(--text-caption);
-  line-height: 1.1;
-  letter-spacing: -0.01em;
-}
-
-.shell[data-focus-bar="minimized"] .cycle-dots {
-  gap: var(--space-1);
-}
-
-.shell[data-focus-bar="minimized"] .cycle-dot {
-  width: 6px;
-  height: 6px;
-}
-
-.shell[data-focus-bar="minimized"] .brand-right,
 .shell[data-focus-bar="minimized"] .preset-row,
 .shell[data-focus-bar="minimized"] .ring-side,
 .shell[data-focus-bar="minimized"] .sub-status,
@@ -2043,6 +2020,12 @@ select:focus-visible {
   display: none;
 }
 
+.shell[data-page="focus"] .app-top-row {
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: var(--space-4);
+}
+
 .shell[data-page="focus"] .focus-bar-slot,
 .shell[data-page="focus"][data-focus-bar-mode="sticky"] .focus-bar-slot {
   position: static;
@@ -2124,11 +2107,103 @@ select:focus-visible {
   display: none;
 }
 
-/* Compact live timer strip on Tasks / Stats / Settings pages (single DOM component, zero duplication) */
+/* Standalone persistent logo navbar + compact timer strip beside it on Tasks / Stats / Settings */
+.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .app-top-row,
+.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .app-top-row,
+.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .app-top-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .brand-bar,
+.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .brand-bar,
+.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .brand-bar {
+  width: auto;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  padding: 0;
+}
+
+.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .brand-left,
+.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .brand-left,
+.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .brand-left {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .brand-name,
+.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .brand-name,
+.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .brand-name {
+  font-size: var(--text-body);
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .brand-right,
+.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .brand-right,
+.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .brand-right {
+  display: none;
+}
+
+.shell[data-page="tasks"][data-focus-bar="minimized"] .app-top-row,
+.shell[data-page="stats"][data-focus-bar="minimized"] .app-top-row,
+.shell[data-page="settings"][data-focus-bar="minimized"] .app-top-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.shell[data-page="tasks"][data-focus-bar="minimized"] .brand-bar,
+.shell[data-page="stats"][data-focus-bar="minimized"] .brand-bar,
+.shell[data-page="settings"][data-focus-bar="minimized"] .brand-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--bg);
+  padding: max(8px, env(safe-area-inset-top)) 0 var(--space-2);
+}
+
 .shell[data-page="tasks"] .focus-bar-slot,
 .shell[data-page="stats"] .focus-bar-slot,
 .shell[data-page="settings"] .focus-bar-slot {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
   min-height: 0;
+}
+
+.shell[data-page="tasks"][data-focus-bar="minimized"] .focus-bar-slot,
+.shell[data-page="stats"][data-focus-bar="minimized"] .focus-bar-slot,
+.shell[data-page="settings"][data-focus-bar="minimized"] .focus-bar-slot {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.shell[data-page="tasks"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .app-top-row,
+.shell[data-page="stats"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .app-top-row,
+.shell[data-page="settings"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .app-top-row {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  width: calc(100% + max(16px, env(safe-area-inset-left)) + max(16px, env(safe-area-inset-right)));
+  margin-left: calc(-1 * max(16px, env(safe-area-inset-left)));
+  margin-right: calc(-1 * max(16px, env(safe-area-inset-right)));
+  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) var(--space-2) max(16px, env(safe-area-inset-left));
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.shell[data-page="tasks"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .focus-bar-slot,
+.shell[data-page="stats"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .focus-bar-slot,
+.shell[data-page="settings"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .focus-bar-slot {
+  position: static;
+  width: auto;
+  margin: 0;
+  background: transparent;
 }
 
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel,
@@ -2138,47 +2213,26 @@ select:focus-visible {
   margin: 0;
   border: 1px solid var(--panel-border-stuck);
   border-radius: var(--radius-tile);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-2);
   display: flex;
   flex-direction: row;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
 }
 
-.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar,
-.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar,
-.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar {
-  width: 100%;
-  flex: 0 0 100%;
-  justify-content: flex-start;
-  padding-bottom: var(--space-1);
-  border-bottom: 1px solid var(--border);
-}
-
-.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .brand-name,
-.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .brand-name,
-.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .brand-name {
-  font-size: var(--text-body);
-  line-height: 1.2;
-}
-
-.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .brand-right,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .preset-row,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .stats-strip,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .focus-launchers,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .ring-side,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .sub-status,
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .controls [data-action="OPEN_CANCEL"],
-.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .brand-right,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .preset-row,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .stats-strip,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .focus-launchers,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .ring-side,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .sub-status,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .controls [data-action="OPEN_CANCEL"],
-.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .brand-right,
 .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .preset-row,
 .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .stats-strip,
 .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .focus-launchers,
@@ -2217,8 +2271,8 @@ select:focus-visible {
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .ring-svg,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .ring-svg,
 .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .ring-svg {
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   flex-shrink: 0;
 }
 
@@ -2247,7 +2301,7 @@ select:focus-visible {
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .clock-display,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .clock-display,
 .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .clock-display {
-  font-size: var(--text-heading);
+  font-size: var(--text-body);
   line-height: 1.1;
   white-space: nowrap;
 }
@@ -2255,7 +2309,7 @@ select:focus-visible {
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .clock-display.is-long,
 .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .clock-display.is-long,
 .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .clock-display.is-long {
-  font-size: var(--text-body);
+  font-size: var(--text-caption);
 }
 
 .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .phase-pill,
@@ -2290,11 +2344,20 @@ select:focus-visible {
 .shell[data-page="tasks"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .top-panel,
 .shell[data-page="stats"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .top-panel,
 .shell[data-page="settings"][data-focus-bar-mode="sticky"]:not([data-focus-bar="minimized"]) .top-panel {
-  border-radius: 0;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) var(--space-2) max(16px, env(safe-area-inset-left));
+  border-radius: var(--radius-tile);
+  border: 1px solid var(--panel-border-stuck);
+  background: var(--panel-bg-stuck);
+  padding: var(--space-1) var(--space-2);
+}
+
+@media (min-width: 480px) {
+  .shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .brand-left,
+  .shell[data-page="stats"]:not([data-focus-bar="minimized"]) .brand-left,
+  .shell[data-page="settings"]:not([data-focus-bar="minimized"]) .brand-left {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+  }
 }
 
 /* Interactive Active Task button & Focus quick launchers */
@@ -2622,15 +2685,8 @@ select:focus-visible {
     border-radius: var(--radius-panel);
     border: 1px solid var(--panel-border);
     flex-direction: column;
-    flex-wrap: nowrap;
     align-items: stretch;
     gap: var(--space-3);
-  }
-
-  .shell[data-focus-bar="minimized"] .brand-left {
-    flex-direction: column;
-    gap: var(--space-1);
-    text-align: center;
   }
 
   .shell[data-focus-bar="minimized"] .ring-stage {

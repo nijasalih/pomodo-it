@@ -1,5 +1,7 @@
 /* Zero-dependency TDD tests for:
- * 1. Persistent "Pomodo It" brand name & cycle dots across all tabs + top of minimized capsule.
+ * 1. Persistent "Pomodo It" brand navbar & cycle dots as a separate entity outside the timer
+ *    and floating capsule (side-by-side with compact timer on non-focus tabs; original compact
+ *    floating capsule size when minimized).
  * 2. 20-second eye rest sound / vibration completion feedback (AlertAudioService.notifyCue,
  *    GuidedBreak callbacks, and UIController popup eye timer).
  * 3. Floating minimized capsule interactive drag, swing tilt, strict edge-snapping with velocity,
@@ -275,45 +277,37 @@
   });
 
   // ---------------------------------------------------------------------------
-  // 3. CSS invariants: brand & cycle dots persist across all tabs + minimized top
+  // 3. CSS invariants: standalone persistent navbar + side-by-side top row + original floating dock
   // ---------------------------------------------------------------------------
   if (isNode) {
-    test('CSS keeps Pomodo It brand-bar and cycle dots visible on tasks, stats, settings, and minimized capsule', function () {
+    test('CSS keeps standalone brand-bar navbar visible on all tabs and restores original compact floating capsule', function () {
       var fs = require('fs');
       var path = require('path');
       var css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
       var rules = parseRules(css);
 
+      // Brand bar is never hidden in minimized or non-focus tab states
       assertEq(
         selectorHiddenInRules(rules, '.shell[data-focus-bar="minimized"] .brand-bar', ''),
         false,
-        'minimized capsule must keep .brand-bar visible at top'
+        'minimized state must keep standalone .brand-bar navbar visible'
       );
-      assertEq(
-        selectorHiddenInRules(rules, '.shell[data-page="tasks"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar', ''),
-        false,
-        'tasks tab must keep .brand-bar visible'
-      );
-      assertEq(
-        selectorHiddenInRules(rules, '.shell[data-page="stats"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar', ''),
-        false,
-        'stats tab must keep .brand-bar visible'
-      );
-      assertEq(
-        selectorHiddenInRules(rules, '.shell[data-page="settings"]:not([data-focus-bar="minimized"]) .top-panel .brand-bar', ''),
-        false,
-        'settings tab must keep .brand-bar visible'
-      );
+      ['tasks', 'stats', 'settings'].forEach(function (page) {
+        assertEq(
+          selectorHiddenInRules(rules, '.shell[data-page="' + page + '"]:not([data-focus-bar="minimized"]) .brand-bar', ''),
+          false,
+          page + ' tab must keep .brand-bar visible'
+        );
+        var topRow = getDecls(rules, '.shell[data-page="' + page + '"]:not([data-focus-bar="minimized"]) .app-top-row', '');
+        assertEq(topRow['flex-direction'], 'row', page + ' top row places logo beside shrunk timer');
+      });
 
-      // Minimized brand-bar spans full width at the top of the capsule
-      var minBrand = getDecls(rules, '.shell[data-focus-bar="minimized"] .brand-bar', '');
-      assertEq(minBrand['width'], '100%', 'minimized brand-bar spans capsule width');
-      assertEq(minBrand['flex'], '0 0 100%', 'minimized brand-bar sits on its own top row');
-
-      // Minimized capsule configures pointer dragging cleanly without browser scroll hijack
+      // Minimized floating capsule is restored to its original single-row compact size
       var minPanel = getDecls(rules, '.shell[data-focus-bar="minimized"] .top-panel', '');
       assertEq(minPanel['touch-action'], 'none', 'minimized capsule uses touch-action: none for smooth drag');
-      assertEq(minPanel['flex-wrap'], 'wrap', 'minimized capsule wraps logo row above timer row');
+      assertEq(minPanel['flex-direction'], 'row', 'minimized capsule stays single-row on mobile');
+      assertEq(minPanel['flex-wrap'], 'nowrap', 'minimized capsule does not wrap logo inside itself');
+      assertEq(minPanel['gap'], 'var(--space-3)', 'minimized capsule keeps original gap');
 
       // Zero hardcoded colors outside palette blocks
       var stripped = css.replace(/(?::root,\s*)?\[data-palette="[^"]+"\]\s*\{[^}]+\}/g, '');
@@ -321,11 +315,12 @@
       assertEq(hc.length, 0, 'hardcoded colors outside palettes: ' + hc.join(', '));
     });
 
-    test('sw.js bumps cache version for updated assets', function () {
+    test('sw.js bumps cache version past v8 for navbar separation update', function () {
       var fs = require('fs');
       var path = require('path');
       var sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
       assert(sw.indexOf('pomodo-it-cache-v7') === -1, 'cache version must be bumped past v7');
+      assert(sw.indexOf('pomodo-it-cache-v8') === -1, 'cache version must be bumped past v8');
     });
   }
 
@@ -445,9 +440,18 @@
         assertEq(shell.getAttribute('data-dock-edge'), null, 'tab switch clears moved dock edge');
         assertEq(panel.style.transform, '', 'tab switch resets dock transform back to default position');
 
-        // Brand name and cycle dots remain inside the same single top-panel on Tasks/Stats/Settings
-        assert(Boolean(panel.querySelector('.brand-name')), 'brand name persists on tasks tab');
-        assert(Boolean(panel.querySelector('.cycle-dots')), 'cycle dots persist on tasks tab');
+        // Brand navbar is a separate entity outside the timer/floating capsule across all tabs
+        var topRow = mountEl.querySelector('[data-top-row]');
+        var brandBar = mountEl.querySelector('[data-brand-bar]');
+        var slot = mountEl.querySelector('[data-focus-bar-slot]');
+        assert(Boolean(topRow), 'app-top-row container present');
+        assert(Boolean(brandBar), 'standalone brand-bar navbar present');
+        assertEq(panel.contains(brandBar), false, 'brand-bar is NOT inside floating .top-panel');
+        assertEq(slot.contains(brandBar), false, 'brand-bar is NOT inside .focus-bar-slot');
+        assert(topRow.contains(brandBar), 'brand-bar lives inside app-top-row');
+        assert(topRow.contains(slot), 'focus-bar-slot lives beside brand-bar in app-top-row');
+        assert(Boolean(brandBar.querySelector('.brand-name')), 'brand name persists on tasks tab');
+        assert(Boolean(brandBar.querySelector('.cycle-dots')), 'cycle dots persist on tasks tab');
       } finally {
         if (typeof unmount === 'function') unmount();
         if (mountEl.parentNode) mountEl.parentNode.removeChild(mountEl);
